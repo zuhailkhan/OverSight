@@ -1,6 +1,7 @@
 # Legacy Arbiter: History, Current State, and Why We Are Diverging
 
 Written: 2026-11-07, against commit `e6d9089` (last pre-revival commit).
+Naming note: the revived project is named **Oversight**. This document uses "Arbiter", the name the legacy code and README used, when describing that code.
 This is a record of what exists. It is descriptive and may be corrected if found wrong.
 The governing document for the revival is `docs/PROBLEM.md` (tag `problem-v1`).
 
