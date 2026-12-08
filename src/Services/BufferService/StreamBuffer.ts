@@ -7,6 +7,8 @@ interface BufferOptions {
     maxChars?: number;      // a text window closes at this size at the latest (default 500)
     maxCodeChars?: number;  // a code-block window closes at this size at the latest (default 4000)
     maxInFlight?: number;   // most windows being checked at the same time (default 4)
+    prompt?: string;        // the user's request, passed to the moderator as context
+    contextWindows?: number; // how many earlier windows the moderator also sees (default 2)
 }
 
 // Words ending in "." that do not end a sentence.
@@ -35,8 +37,12 @@ const CLOSERS = /["')\]}’”]+$/;
  * Checks run in parallel, up to `maxInFlight` at once, but windows are always
  * released in the order they were written. A moderator that throws counts as a
  * block, so a failure never lets text through.
+ *
+ * Each check also gets context: the user's request and the last
+ * `contextWindows` windows, so the moderator does not judge a sentence alone.
  */
 export class StreamBuffer {
+    private readonly written: string[] = [];  // the last few windows, for context
     private buffer = '';
     private chars = 0;           // characters (code points) in buffer
     private inCode = false;      // inside a fenced code block
@@ -50,6 +56,8 @@ export class StreamBuffer {
     private readonly maxChars: number;
     private readonly maxCodeChars: number;
     private readonly maxInFlight: number;
+    private readonly prompt?: string;
+    private readonly contextWindows: number;
 
     constructor(
         private readonly res: Response,
@@ -60,6 +68,8 @@ export class StreamBuffer {
         this.maxChars = options.maxChars ?? 500;
         this.maxCodeChars = options.maxCodeChars ?? 4000;
         this.maxInFlight = Math.max(1, options.maxInFlight ?? 4);
+        this.prompt = options.prompt;
+        this.contextWindows = Math.max(0, options.contextWindows ?? 2);
     }
 
     async process(tokenStream: AsyncIterable<string>): Promise<void> {
@@ -155,8 +165,12 @@ export class StreamBuffer {
             await this.inFlight.shift();
         }
 
+        const previous = this.contextWindows > 0 ? this.written.slice(-this.contextWindows) : [];
+        this.written.push(text);
+        if (this.written.length > this.contextWindows) this.written.shift();
+
         const verdict: Promise<ModerationResult> = this.queue
-            .moderate({ segmentId: id, text })
+            .moderate({ segmentId: id, text, context: { prompt: this.prompt, previous } })
             .catch(() => ({ segmentId: id, verdict: 'block' as const }));
 
         const released = this.releaseChain.then(async () => {

@@ -122,6 +122,18 @@ describe('StreamBuffer: safety', () => {
         }
     });
 
+    test('each check sees the user\'s request and the windows just before it', async () => {
+        const q = passAll();
+        const text = 'This is sentence number one. This is sentence number two. This is sentence number three.';
+        await run(tokens(text, 3), q, { minChars: 20, maxChars: 200, prompt: 'Count to three', contextWindows: 2 });
+
+        assert.deepEqual(q.jobs.map((j) => j.context), [
+            { prompt: 'Count to three', previous: [] },
+            { prompt: 'Count to three', previous: ['This is sentence number one. '] },
+            { prompt: 'Count to three', previous: ['This is sentence number one. ', 'This is sentence number two. '] },
+        ]);
+    });
+
     test('windows are released in order', async () => {
         const { messages } = await run(tokens(SAMPLES.prose, 5));
         const ids = messages.flatMap((m) => (m.type === 'content' || m.type === 'blocked' ? [m.segmentId] : []));

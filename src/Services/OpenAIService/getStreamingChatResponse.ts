@@ -2,7 +2,7 @@ import { Response } from "express";
 import { ChatMessage, defaultOpenAiModel, openAiHeaders, openAiUrl } from "./type";
 import { getIterableStream, parseOpenAISSE } from "../StreamingService/generateStream";
 import { StreamBuffer } from "../BufferService/StreamBuffer";
-import { defaultQueue } from "../ModerationQueue/InMemoryQueue";
+import { moderator } from "../ModerationQueue/moderator";
 
 async function getStreamingChatResponse(
   res: Response,
@@ -23,7 +23,8 @@ async function getStreamingChatResponse(
 
   const rawStream = getIterableStream(response.body);
   const tokenStream = parseOpenAISSE(rawStream);
-  const buffer = new StreamBuffer(res, defaultQueue);
+  const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === "user");
+  const buffer = new StreamBuffer(res, moderator, { prompt: lastUser?.content });
   await buffer.process(tokenStream);
 }
 

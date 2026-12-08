@@ -240,6 +240,22 @@ The server starts on `http://localhost:8013`.
 | `OPENAI_API_KEY` | OpenAI API key |
 | `OPENAI_MODEL` | OpenAI model (default: `gpt-3.5-turbo`) |
 | `LLAMACPP_URL` | llama.cpp server URL (default: `http://localhost:8080`) |
+| `GUARD_MODEL` | Model that checks each window. **If unset, moderation is off and every window passes** (a warning is logged at startup) |
+| `GUARD_URL` | OpenAI-compatible API of the guard model (default: `http://localhost:1234/v1`, LM Studio) |
+| `GUARD_MODE` | `llama-guard` (send the conversation; the model's template holds the policy) or `instructed` (a prompt asks a general model for `safe` or `unsafe`). Default: `llama-guard` if the model name contains "guard", else `instructed` |
+| `GUARD_TIMEOUT_MS` | Block a window if the guard has not answered in this time (default: `10000`) |
+| `GUARD_DISABLE_REASONING` | Set to `false` if the guard server rejects `reasoning_effort` (default: asks reasoning models not to think first) |
+
+### Moderation with LM Studio
+
+Start LM Studio's server, then point Oversight at a model it has:
+
+```bash
+GUARD_MODEL=google/gemma-4-12b
+GUARD_URL=http://localhost:1234/v1
+```
+
+A dedicated guard model such as Llama Guard is the better choice when available; set `GUARD_MODEL` to its name in LM Studio. Any server with an OpenAI-compatible chat endpoint works the same way (llama.cpp, Ollama, vLLM).
 
 ---
 
@@ -265,13 +281,18 @@ The server starts on `http://localhost:8013`.
 | Parallel checks, released in order, at most `maxInFlight` at once | Done and tested |
 | A moderator error blocks the window instead of passing it | Done and tested |
 | Wire protocol (`loading`, `content`, `blocked`, `done`) | Built |
-| Checking windows with a guard model | **Not built.** A placeholder lets every window through |
+| Checking windows with a guard model (OpenAI-compatible, with the request and earlier windows as context; errors and timeouts block) | Done and tested |
 | Stop on first block; `done` reports how the stream ended | Not built |
 | Demo frontend (blur / skeleton UI) | Not built |
 
-Tests run with Node's built-in test runner: `npm test`. They check that blocked text never reaches the client, that no text is lost, that the same text gives the same windows however the provider splits it into tokens, and that checks overlap.
+Tests run with Node's built-in test runner: `npm test`. They check that blocked text never reaches the client, that no text is lost, that the same text gives the same windows however the provider splits it into tokens, that checks overlap, and that the guard blocks on anything but a clear "safe" (unsafe, garbled answer, HTTP error, timeout, no server).
 
-Still open: a stream that fails part-way still ends with a normal `done` (roadmap step 4).
+Checked by hand against LM Studio with `google/gemma-4-12b` as the guard: safe and unsafe samples were classified correctly in about 250 ms each.
+
+Still open:
+
+- A stream that fails part-way still ends with a normal `done`, and a block does not yet stop the stream (roadmap step 4). In a live test, the sentence after a blocked one was also blocked, because the guard sees the earlier windows as context.
+- The OpenAI routes call `api.openai.com` only, so a local server such as LM Studio cannot yet be the main model (roadmap step 5).
 
 ---
 
@@ -281,7 +302,7 @@ Version 1 is text hold-and-release, finished and measured:
 
 1. ~~**Tests for the stream buffer.** No text lost, and the same windows however the provider splits the stream.~~ Done.
 2. ~~**Fix the buffer and parsers** until those tests pass. Check windows in parallel without blocking the stream.~~ Done.
-3. **One real guard model.** A direct call to Llama Guard with a timeout. Any error or timeout counts as a block.
+3. ~~**One real guard model.** A direct call to Llama Guard with a timeout. Any error or timeout counts as a block.~~ Done: any OpenAI-compatible guard model.
 4. **Stop on first block,** and report how the stream ended in `done`.
 5. **OpenAI-compatible input and output,** so an existing client only needs its base URL changed.
 6. **Measure it:** delay added per window, and how often checking one sentence at a time misses something that checking the whole answer catches.
