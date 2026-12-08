@@ -163,14 +163,16 @@ The final acceptance test is the demo defined in `PROBLEM.md`.
 
 - **D4. Audit stores hashes plus codes, not content, by default.** The audit log records verdicts, codes, judge identity and a content hash. Storing full text is an opt-in setting, because the log would otherwise become a store of sensitive data.
 - **D5. OpenAI-style output is an opt-in extra.** The richer protocol (section 7) is the primary output. An opt-in mode re-emits released text as OpenAI-style streaming chunks so unmodified clients work. Blocked segments cannot be represented in that format beyond ending the stream, so that mode is lossy by design.
-- **D6. Fresh project.** Drop Mongo, users and auth (out of scope per `PROBLEM.md`). The legacy code stays in the repository history and `docs/LEGACY.md` as reference only.
+- **D6. Build on the existing codebase.** The project continues from the existing TypeScript code (see D9). Whether Mongo, users and auth stay on the stream path is still open; they are out of scope per `PROBLEM.md`.
 - **D7. Form: standalone proxy.** Oversight ships as a proxy first. The core stays a pure library so a middleware or handler wrapper can be added later as a second packaging; it is not a v1 deliverable.
 - **D8. Name: Oversight.** The project is renamed from Arbiter. `docs/LEGACY.md` keeps "Arbiter" for the legacy codebase.
 
+- **D9. Language: TypeScript, on the existing codebase (2026-12-09).** This is a showcase project, so its author must be able to explain and defend every part. The existing hold-and-release attempt (`StreamBuffer`) is the author's own work, and the project finishes it: fix its known defects (`docs/LEGACY.md` section 3), give it a real judge, and measure it. The buffer must be lossless (segments joined equal the input) and chunking-invariant (the same text gives the same segments however the provider splits it), and both properties get tests.
+
 ### Still open
 
-- **Language/runtime.** TypeScript or Go. The design is language-neutral. Leaning Go for the single-binary self-hosting story and for concurrency and cancellation that map onto D1 and the ordered releaser; TypeScript if the priority is speed to a demo or if a middleware package becomes a first-class goal. Decision depends on familiarity with Go.
-- **Server framework** (follows the language choice).
+- **Mongo, users and auth on the stream path** (see D6).
+- **Public repo name** (see D8).
 
 ## 11. Known residual risks (not solved by this design)
 

@@ -5,18 +5,21 @@ Naming note: the revived project is named **Oversight**. This document uses "Arb
 This is a record of what exists. It is descriptive and may be corrected if found wrong.
 The governing document for the revival is `docs/PROBLEM.md` (tag `problem-v1`).
 
+> **Update 2026-12-09.** The decision to diverge was reversed (`docs/DESIGN.md`, D9). The project continues on this TypeScript codebase. Section 4 below records the earlier reasoning and is kept for history. The defect list in section 3 is now the work list.
+
 ## 1. History
 
 | Date | Commit | What happened |
 |------|--------|---------------|
-| 2023-03-03 | `2e62dae` | Basic Express + TypeScript backend |
+| 2023-03-03 | `2e62dae` | Basic Express + TypeScript backend. Package name `imgbackend`, described as a backend for an arbitrary frontend project |
 | 2023-03-12/13 | `9ef9cd2`, `9542e61` | JWT auth (register, login, logout) with MongoDB |
 | 2023-03-15 | `9b15657` | ChatGPT completions handler (`gpt-3.5-turbo` era, `openai@3` SDK) |
-| 2023-03-17 | `21275c8` | OpenAI chat streaming and model listing |
-| 2024-07-20 | `e87d544`, PR #1 | Ollama integration (local models) |
+| 2023-03-17 | `21275c8` | OpenAI chat streaming: a hand-rolled SSE relay (`EventSource`) between the client and OpenAI; model listing |
+| 2024-07-20 | `e87d544`, PR #1 | Ollama integration (local models); async-iterable stream wrapper |
+| 2025-04-10 | `8daac65`, `7622800` | Unmerged branches `monorepo-migration` and `nest-server-init`: file moves and Nx setup only, no behaviour change |
 | 2026-05-04 | `70e4f1a`, `e6d9089` | README with the moderation-proxy vision; auth fixes; llama.cpp integration; `StreamBuffer` and moderation queue interface added |
 
-The project began as a plain chat backend that proxied OpenAI, in the first weeks after the ChatGPT API became available. The moderation idea was written down only in the 2026 README. It was never part of the original build.
+The project began in the first weeks after the ChatGPT API became available, as a chat backend with a server in the middle of the model's stream. Until May 2026 that server only relays: each chunk is written to the client as it arrives. The first code that holds text and releases it on a verdict (`StreamBuffer`) is in the 2026-05-04 commit, along with the README that describes the moderation idea. Git records what was committed, not what was intended, so it cannot show whether hold-and-release was the goal earlier.
 
 ## 2. Original idea (from the README)
 
