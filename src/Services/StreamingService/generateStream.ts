@@ -69,4 +69,35 @@ export async function* parseLlamaCppSSE(
   }
 }
 
+// Splits a chunked text stream into complete lines. A line cut across two
+// network chunks is held back until the rest of it arrives, so no line is lost.
+export async function* readLines(
+  raw: AsyncIterable<string>
+): AsyncGenerator<string> {
+  let carry = '';
+  for await (const chunk of raw) {
+    carry += chunk;
+    const lines = carry.split('\n');
+    carry = lines.pop() ?? '';
+    for (const line of lines) yield line.replace(/\r$/, '');
+  }
+  if (carry) yield carry.replace(/\r$/, '');
+}
+
+// Parses an OpenAI chat-completions SSE stream and yields plain text tokens.
+// Each event line: data: {"choices":[{"delta":{"content":"token"}}]}
+// The stream ends with: data: [DONE]
+export async function* parseOpenAISSE(
+  raw: AsyncIterable<string>
+): AsyncGenerator<string> {
+  for await (const line of readLines(raw)) {
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (payload === '[DONE]') return;
+    const data = JSON.parse(payload);
+    const content = data.choices?.[0]?.delta?.content;
+    if (typeof content === 'string' && content.length > 0) yield content;
+  }
+}
+
 export default generateStream;

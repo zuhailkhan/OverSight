@@ -1,21 +1,20 @@
 import express from "express";
 import ChatController from "../controllers/ChatController";
-import authenticator from "../middlewares/authenticator";
 
 const ChatRoute = express.Router();
 
-ChatRoute.get('/health', authenticator, ChatController.healthCheck);
+ChatRoute.get('/health', ChatController.healthCheck);
 
 // OpenAI
-ChatRoute.post('/talkBasic', authenticator, ChatController.basicResponse);
-ChatRoute.post('/talkStream', authenticator, ChatController.streamResponse);
-ChatRoute.get('/listModels/openAi', authenticator, ChatController.listModels);
+ChatRoute.post('/talkBasic', ChatController.basicResponse);
+ChatRoute.post('/talkStream', ChatController.streamResponse);
+ChatRoute.get('/listModels/openAi', ChatController.listModels);
 
 // Ollama
-ChatRoute.post('/talk/:mode', authenticator, ChatController.getResponseFromModel);
-ChatRoute.get('/listModels', authenticator, ChatController.getChatModelsList);
+ChatRoute.post('/talk/:mode', ChatController.getResponseFromModel);
+ChatRoute.get('/listModels', ChatController.getChatModelsList);
 
 // llama.cpp
-ChatRoute.post('/llamaCpp/:mode', authenticator, ChatController.getResponseFromLlamaCpp);
+ChatRoute.post('/llamaCpp/:mode', ChatController.getResponseFromLlamaCpp);
 
 export default ChatRoute;

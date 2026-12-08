@@ -1,93 +1,79 @@
-# Arbiter
+# Oversight
 
-> A streaming-aware AI moderation proxy. Sits between your chat client and any AI provider, moderating content sentence-by-sentence before it reaches the user — without killing the streaming experience.
+> A streaming-aware AI moderation proxy. It sits between your chat client and any AI provider, and checks the response sentence by sentence before it reaches the user, without losing the streaming experience.
+
+Formerly named **Arbiter**. The project started in March 2023 as a chat backend that relayed `gpt-3.5-turbo` streams; it is being finished as a hold-and-release moderation proxy. Its history is in [docs/LEGACY.md](docs/LEGACY.md).
 
 ---
 
 ## The Problem
 
-AI providers stream responses token by token. Traditional content moderation works on complete text. Bolting a moderator onto a streaming pipeline means either:
+AI providers stream responses token by token. Content moderation needs complete text to judge. Adding a moderator to a streaming pipeline usually means one of two things:
 
-- **Buffering the entire response** before sending — which kills the UX, or
-- **Releasing everything unmoderated** and retracting after — unacceptable for safety-critical applications like a child-facing product.
+- **Buffering the entire response** before sending, which removes the point of streaming, or
+- **Releasing everything unchecked** and retracting it afterwards, which is unacceptable for safety-critical uses such as a child-facing product, because the user has already seen it.
 
-Arbiter solves this with a **windowed streaming moderation** approach.
+Oversight takes a third approach: **windowed hold-and-release**.
+
+The full problem statement is frozen in [docs/PROBLEM.md](docs/PROBLEM.md) (tag `problem-v1`).
 
 ---
 
 ## How It Works
 
-Instead of buffering the full response or moderating per-token, Arbiter uses natural language boundaries as moderation windows:
+Instead of buffering the full response or checking every token, Oversight uses natural language boundaries as windows:
 
-- **Text:** window = one sentence (newline or `. ` above a character threshold)
-- **Code:** window = one complete code block (` ``` ` open → ` ``` ` close)
+- **Text:** one window is one sentence (a newline, or a sentence end once a minimum length is reached).
+- **Code:** one window is one complete code block, from the opening ` ``` ` to the closing one.
 
-While a window is accumulating, the client receives `{ type: "loading", chars: N }` — enough information to render a realistic blurred/skeleton placeholder. Once the window closes, the segment is classified. If it passes, the real text is sent. If it is blocked, only the character count is sent — the placeholder stays blank.
+While a window is filling, the client receives `{ "type": "loading", "chars": N }`, which is enough to draw a blurred or skeleton placeholder of the right size. When the window closes it is checked. If it passes, the real text is sent. If it is blocked, only its length is sent and the placeholder stays blank.
 
-This means the user always sees *something* forming, latency is bounded per sentence, and no harmful content is ever released to the client.
+The user always sees the answer forming, delay is limited to one sentence at a time, and text that fails the check is never sent to the client.
 
 ---
 
 ## Architecture
 
+The target design. See [Current State](#current-state) for what is built today.
+
 ```mermaid
 flowchart TB
     Client["Chat Client\n(Frontend :8014)"]
 
-    subgraph Proxy["Proxy Server — Express :8013"]
-        Auth["Auth Middleware\nJWT (access + refresh cookie)"]
-        Router["AI Router\nOpenAI  |  Ollama"]
-        Buffer["Buffer Layer\nSentence / Code Block Windowing"]
-    end
-
-    subgraph MQ["Moderation Pipeline"]
-        Queue["Message Queue\nBullMQ + Redis"]
-        subgraph Workers["Moderator Worker Pool  (1..N)"]
-            W1["Worker 1"]
-            W2["Worker 2"]
-            WN["Worker N"]
-        end
+    subgraph Proxy["Oversight proxy — Express :8013"]
+        Router["Provider adapters\nOpenAI | Ollama | llama.cpp"]
+        Buffer["Stream buffer\nsentence / code-block windows"]
+        Judge["Judge runner\nparallel checks, timeout = block"]
+        Release["Ordered release\nfirst block stops the stream"]
     end
 
     subgraph AIModels["AI Models"]
-        OpenAI["OpenAI API\n(cloud)"]
-        Ollama["Ollama\nMain Model (local)"]
-        LlamaGuard["LlamaGuard\nModerator (local)"]
+        Main["Main model\n(OpenAI, Ollama, llama.cpp)"]
+        Guard["Guard model\n(Llama Guard, local)"]
     end
 
-    DB[("MongoDB\nUser Store")]
-
-    Client -- "HTTP + JWT cookie" --> Auth
-    Auth -- "valid" --> Router
-    Auth -- "register / login" --> DB
-
-    Router -- "prompt" --> OpenAI
-    Router -- "prompt" --> Ollama
-
-    OpenAI -- "SSE chunks" --> Buffer
-    Ollama -- "chunks" --> Buffer
-
-    Buffer -- "windowed segment" --> Queue
-    Queue --> W1 & W2 & WN
-    W1 & W2 & WN -- "classify" --> LlamaGuard
-    LlamaGuard -- "pass | block" --> W1 & W2 & WN
-    W1 & W2 & WN -- "verdict" --> Buffer
-
-    Buffer -- "stream protocol\n{ type, chars, text }" --> Client
+    Client -- "prompt" --> Router
+    Router -- "prompt" --> Main
+    Main -- "streamed tokens" --> Buffer
+    Buffer -- "closed window" --> Judge
+    Judge -- "classify (HTTP)" --> Guard
+    Guard -- "pass | block" --> Judge
+    Judge -- "verdict" --> Release
+    Release -- "loading / content / blocked / done" --> Client
 ```
 
 ---
 
 ## Streaming Moderation Flow
 
+The target behaviour, including the planned stop-on-block rule.
+
 ```mermaid
 sequenceDiagram
     participant C  as Client
-    participant P  as Proxy / Buffer
-    participant Q  as Moderation Queue
-    participant W  as Worker
-    participant LG as LlamaGuard
-    participant AI as Main Model (Ollama / OpenAI)
+    participant P  as Oversight
+    participant G  as Guard model
+    participant AI as Main model
 
     C  ->> P  : POST /Chat/talk/stream { prompt, model }
     P  ->> AI : forward prompt
@@ -95,43 +81,43 @@ sequenceDiagram
     loop stream chunks
         AI -->> P : chunk
         P  -->> C : { type: "loading", chars: N }
-        P  ->> P  : append chunk to buffer
 
-        alt sentence boundary hit  (\n or ". " + threshold)
-            P  ->> Q  : enqueue({ segmentId, text })
-
-            Q  ->> W  : dequeue job
-            W  ->> LG : classify(text)
-            LG -->> W : "pass" | "block"
+        alt window closes (sentence end or code block end)
+            P  ->> G  : classify(window, recent context)
+            G  -->> P : pass | block
 
             alt pass
-                W -->> P : { segmentId, verdict: "pass" }
                 P -->> C : { type: "content", segmentId, text }
-            else block
-                W -->> P : { segmentId, verdict: "block" }
+            else block, error or timeout
                 P -->> C : { type: "blocked", segmentId, chars: N }
+                P ->> AI : abort request
+                P -->> C : { type: "done", status: "blocked" }
             end
         end
     end
 
-    AI -->> P : [DONE]
-    P  -->> C : { type: "done" }
+    AI -->> P : end of stream
+    P  -->> C : { type: "done", status: "complete" }
 ```
+
+Windows are checked in parallel, but always released in the order they were written.
 
 ---
 
 ## Wire Protocol
 
-All messages from Arbiter to the client follow this shape:
+Messages from Oversight to the client, one JSON object per line:
 
 | type | fields | meaning |
 |------|--------|---------|
-| `loading` | `chars: number` | segment is accumulating, here is its current size |
-| `content` | `segmentId: number`, `text: string` | segment passed moderation, here is the text |
-| `blocked` | `segmentId: number`, `chars: number` | segment was blocked, render a blank of this size |
-| `done` | — | stream ended |
+| `loading` | `chars: number` | a window is filling; this is its current size |
+| `content` | `segmentId: number`, `text: string` | the window passed; here is its text |
+| `blocked` | `segmentId: number`, `chars: number` | the window was blocked; draw a blank of this size |
+| `done` | — | the stream ended |
 
-The `chars` field on `loading` and `blocked` lets the frontend render a proportional placeholder without ever knowing the content.
+The `chars` field on `loading` and `blocked` lets the frontend draw a placeholder of the right size without ever seeing the content.
+
+**Planned:** `done` gains a `status` field (`complete`, `blocked` or `error`), so a client can tell a finished answer from one that was stopped or failed.
 
 ---
 
@@ -143,10 +129,10 @@ flowchart LR
     Append["append to buffer"]
     CodeCheck{"inside\ncode block?"}
     CodeEnd{"closing\n``` hit?"}
-    SentCheck{"buffer >= threshold\nAND ends with newline\nor period-space?"}
+    SentCheck{"buffer >= threshold\nAND at newline\nor sentence end?"}
     MaxCheck{"buffer >= max\nsize?"}
-    Enqueue["enqueue segment\nclear buffer"]
-    Continue["continue buffering\nsend loading signal"]
+    Enqueue["close window\nsend for checking"]
+    Continue["keep buffering\nsend loading signal"]
 
     Chunk --> Append --> CodeCheck
     CodeCheck -- yes --> CodeEnd
@@ -160,37 +146,27 @@ flowchart LR
     MaxCheck  -- no  --> Continue
 ```
 
-The minimum character threshold prevents false splits on abbreviations (`Mr.`, `U.S.A.`, `3.14`). The max size cap guarantees a flush even for very long run-on sentences.
+The minimum length stops false splits on abbreviations such as `Mr.` and `U.S.A.`. The maximum size forces a window to close even on a very long run-on sentence.
 
 ---
 
 ## API Reference
 
-### User
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| `POST` | `/User/register` | — | Create a new account |
-| `POST` | `/User/login` | — | Login, sets `accessToken` + `refreshToken` cookies |
-| `GET` | `/User/refresh` | — | Reissue access token using refresh cookie |
-| `GET` | `/User/verify` | — | Check if current access token is valid |
-| `GET` | `/User/logout` | — | Clear both auth cookies |
-
-### Chat
-
-All chat endpoints require a valid `accessToken` cookie.
+There is no authentication. Run the proxy behind your own gateway if it needs one.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/Chat/health` | Health check |
 | `POST` | `/Chat/talkBasic` | Non-streaming chat via OpenAI |
-| `POST` | `/Chat/talkStream` | Streaming chat via OpenAI (SSE) |
+| `POST` | `/Chat/talkStream` | Streaming chat via OpenAI, through the stream buffer |
 | `POST` | `/Chat/talk/basic` | Non-streaming chat via Ollama |
-| `POST` | `/Chat/talk/stream` | Streaming chat via Ollama |
+| `POST` | `/Chat/talk/stream` | Streaming chat via Ollama, through the stream buffer |
+| `POST` | `/Chat/llamaCpp/basic` | Non-streaming completion via llama.cpp |
+| `POST` | `/Chat/llamaCpp/stream` | Streaming completion via llama.cpp, through the stream buffer |
 | `GET` | `/Chat/listModels` | List locally installed Ollama models |
 | `GET` | `/Chat/listModels/openAi` | List available OpenAI models |
 
-#### Request body — `/Chat/talk/:mode`
+#### Request body: `/Chat/talk/:mode`
 ```json
 {
   "model": "llama3.2",
@@ -198,12 +174,21 @@ All chat endpoints require a valid `accessToken` cookie.
 }
 ```
 
-#### Request body — `/Chat/talkBasic` / `/Chat/talkStream`
+#### Request body: `/Chat/talkBasic`, `/Chat/talkStream`
 ```json
 {
   "messages": [
     { "role": "user", "content": "Hello!" }
   ]
+}
+```
+
+#### Request body: `/Chat/llamaCpp/:mode`
+```json
+{
+  "prompt": "Explain recursion simply.",
+  "nPredict": 256,
+  "temperature": 0.7
 }
 ```
 
@@ -213,22 +198,20 @@ All chat endpoints require a valid `accessToken` cookie.
 
 ### Prerequisites
 
-- Node.js 18+
-- MongoDB Atlas account (or local instance)
-- [Ollama](https://ollama.com) installed and running locally (for local model support)
-- OpenAI API key (for cloud model support)
+- Node.js 20.12+
+- At least one model provider: [Ollama](https://ollama.com) or a llama.cpp server running locally, or an OpenAI API key
 
 ### Install
 
 ```bash
-git clone https://github.com/zuhailkhan/arbiter.git
-cd arbiter
+git clone https://github.com/zuhailkhan/Arbiter.git
+cd Arbiter
 npm install
 ```
 
-### Configure
+### Configure (optional)
 
-Copy the example env file and fill in your values:
+The server starts with no configuration. To change the defaults, copy the example file and edit it:
 
 ```bash
 cp .env.example .env
@@ -244,7 +227,7 @@ npm run dev
 npm run build && npm start
 ```
 
-Server starts on `http://localhost:8013`.
+The server starts on `http://localhost:8013`.
 
 ---
 
@@ -253,12 +236,10 @@ Server starts on `http://localhost:8013`.
 | Variable | Description |
 |----------|-------------|
 | `PORT` | Server port (default: `8013`) |
-| `ACCESS_SECRET` | JWT secret for access tokens |
-| `REFRESH_SECRET` | JWT secret for refresh tokens |
+| `CLIENT_ORIGIN` | Browser origin allowed by CORS (default: `http://localhost:8014`) |
 | `OPENAI_API_KEY` | OpenAI API key |
-| `MONGO_USERNAME` | MongoDB Atlas username |
-| `MONGO_PASSWORD` | MongoDB Atlas password |
-| `MONGO_CLUSTER` | MongoDB Atlas cluster hostname |
+| `OPENAI_MODEL` | OpenAI model (default: `gpt-3.5-turbo`) |
+| `LLAMACPP_URL` | llama.cpp server URL (default: `http://localhost:8080`) |
 
 ---
 
@@ -267,12 +248,10 @@ Server starts on `http://localhost:8013`.
 | Layer | Technology |
 |-------|-----------|
 | Runtime | Node.js + TypeScript |
-| Framework | Express.js |
-| Auth | JWT (httpOnly cookies) |
-| Database | MongoDB + Mongoose |
-| Local AI | Ollama |
-| Cloud AI | OpenAI API |
-| Streaming | Fetch API (ReadableStream) + SSE |
+| Framework | Express (the only runtime dependency) |
+| Provider calls | Node's built-in `fetch` and streams |
+| Local models | Ollama, llama.cpp |
+| Cloud model | OpenAI API |
 
 ---
 
@@ -280,38 +259,66 @@ Server starts on `http://localhost:8013`.
 
 | Feature | Status |
 |---------|--------|
-| User auth (register, login, refresh, logout) | Done |
-| OpenAI basic + streaming chat | Done |
-| Ollama basic + streaming chat | Done |
-| Multi-model routing | Done |
-| Buffer layer (windowed segmentation) | Planned |
-| Moderation queue (BullMQ + Redis) | Planned |
-| LlamaGuard worker pool | Planned |
-| Wire protocol implementation | Planned |
-| Frontend skeleton/blur UI | Planned |
+| OpenAI, Ollama and llama.cpp chat, basic and streaming | Done |
+| Stream buffer (sentence and code-block windows) | Built, with known bugs (see below) |
+| Wire protocol (`loading`, `content`, `blocked`, `done`) | Built |
+| Checking windows with a guard model | **Not built.** A placeholder lets every window through |
+| Stop on first block, fail closed on errors | Not built |
+| Tests | None yet |
+| Demo frontend (blur / skeleton UI) | Not built |
+
+Known bugs in the stream buffer and parsers, to be fixed test-first:
+
+- The Ollama and llama.cpp stream parsers drop any line that is cut across two network chunks, so text can go missing.
+- A code fence split across two tokens is not detected.
+- The sentence check can attach the first letter of the next sentence to the previous window.
+- Each window's check blocks reading the stream, so delays add up instead of overlapping.
+- A stream that fails still ends with a normal `done`.
+
+The full list is in [docs/LEGACY.md](docs/LEGACY.md), section 3.
 
 ---
 
 ## Roadmap
 
-- [ ] Implement sentence/code block buffer layer
-- [ ] Integrate BullMQ + Redis moderation queue
-- [ ] LlamaGuard worker pool with configurable concurrency
-- [ ] Wire protocol over SSE to client
-- [ ] Per-user moderation audit log
-- [ ] Configurable moderation rules per deployment (e.g. child-safe, general, enterprise)
-- [ ] Dashboard for moderation stats
+Version 1 is text hold-and-release, finished and measured:
+
+1. **Tests for the stream buffer.** No text lost, and the same windows however the provider splits the stream.
+2. **Fix the buffer and parsers** until those tests pass. Check windows in parallel without blocking the stream.
+3. **One real guard model.** A direct call to Llama Guard with a timeout. Any error or timeout counts as a block.
+4. **Stop on first block,** and report how the stream ended in `done`.
+5. **OpenAI-compatible input and output,** so an existing client only needs its base URL changed.
+6. **Measure it:** delay added per window, and how often checking one sentence at a time misses something that checking the whole answer catches.
+7. **Demo frontend** with the blur and skeleton placeholder.
+
+Later:
+
+- Checking agent tool calls before they reach the agent.
+- A per-request decision log.
+- Configurable rules per deployment (for example child-safe, general, enterprise).
+
+### Changed from the original plan
+
+| Original plan | Now | Why |
+|---|---|---|
+| BullMQ + Redis moderation queue | Dropped | A check only lives as long as one request, so a durable queue adds delay and a Redis server without adding anything |
+| LlamaGuard worker pool | Parallel calls from the proxy | The same parallelism without separate worker processes |
+| Per-user audit log | Per-request decision log, later | User accounts were removed; the proxy has no users |
+| User accounts, JWT auth, MongoDB | Removed | Not part of the moderation problem; the proxy now starts with no setup |
+| Moderation stats dashboard | Not planned for version 1 | Keeps the first version small |
+
+The reasoning behind each decision is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ---
 
-## Why Not Just Use OpenAI's Moderation API?
+## Why Not Just Use a Hosted Moderation API?
 
-- Tied to one provider — Arbiter works with any model, including fully local ones
-- Doesn't handle streaming — it operates on complete text after the fact
-- Not self-hostable — data leaves your infrastructure
-- Not composable — you can't plug in a custom classifier
+Hosted moderation APIs work on text you send them, and some providers can apply filters to streamed output. Oversight is aimed at a different set of needs:
 
-Arbiter's goal is to be **provider-agnostic, self-hostable, streaming-native moderation infrastructure**.
+- **Any provider,** including fully local models, behind one proxy.
+- **Self-hosted,** so prompts and responses do not leave your infrastructure.
+- **Your own classifier,** instead of a fixed one.
+- **A defined streaming contract:** the client gets placeholders while text is held, and never receives text that failed the check.
 
 ---
 

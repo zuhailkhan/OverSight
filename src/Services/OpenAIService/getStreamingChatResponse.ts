@@ -1,59 +1,30 @@
-// @ts-ignore
-import { EventSource } from "launchdarkly-eventsource";
-import { ApiConfig, openAiUrl } from "./type";
 import { Response } from "express";
+import { ChatMessage, defaultOpenAiModel, openAiHeaders, openAiUrl } from "./type";
+import { getIterableStream, parseOpenAISSE } from "../StreamingService/generateStream";
+import { StreamBuffer } from "../BufferService/StreamBuffer";
+import { defaultQueue } from "../ModerationQueue/InMemoryQueue";
 
 async function getStreamingChatResponse(
   res: Response,
-  {
-    messages,
-    model,
-  }: {
-    messages?: string[];
-    model?: string;
-  }
-): Promise<Response> {
-  const evs = new EventSource(openAiUrl, {
+  { messages, model }: { messages?: ChatMessage[]; model?: string }
+): Promise<void> {
+  const response = await fetch(openAiUrl, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${ApiConfig.apiKey}`,
-    },
+    headers: openAiHeaders(),
     body: JSON.stringify({
       messages,
-      model: model ?? "gpt-3.5-turbo",
+      model: model ?? defaultOpenAiModel,
       stream: true,
     }),
   });
 
-  evs.addEventListener("message", (event: any) => {
-    if (event.data === `[DONE]`) evs.close();
-    res.write(`data: ${event.data}\n\n`);
-  });
+  if (!response.ok) throw new Error(`OpenAI returned ${response.status}`);
+  if (!response.body) throw new Error("OpenAI response body is empty");
 
-  evs.addEventListener("error", (event: any) => {
-    evs.close();
-    res.end();
-  });
-
-  evs.addEventListener("abort", (event: any) => {
-    evs.close();
-    res.end();
-  });
-
-  evs.addEventListener("close", () => {
-    res.end();
-  });
-
-  //   req.on("close", () => {
-  //     evs.close();
-  //   });
-
-  res.on("error", () => {
-    evs.close();
-  });
-
-  return res;
+  const rawStream = getIterableStream(response.body);
+  const tokenStream = parseOpenAISSE(rawStream);
+  const buffer = new StreamBuffer(res, defaultQueue);
+  await buffer.process(tokenStream);
 }
 
 export default getStreamingChatResponse;

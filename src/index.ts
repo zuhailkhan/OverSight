@@ -1,27 +1,28 @@
-import express, { Application, Request, Response } from 'express';
-import cors, { CorsOptions } from 'cors';
-import { dbconnect } from './config/db.connect';
+import { config } from './config/config';  // must be first: loads .env
+import express, { Application, NextFunction, Request, Response } from 'express';
 import Logging from './library/Logging';
-import UserRoute from './routes/UserRoute';
 import ChatRoute from './routes/ChatRoute';
-import authenticator from './middlewares/authenticator';
-import cookieParser from 'cookie-parser';
-import './config/config';  // validates required env vars at startup
 
 const app: Application = express();
 
-const corsOptions: CorsOptions = {
-    origin: [process.env.CLIENT_ORIGIN ?? 'http://localhost:8014'],
-    methods: 'GET,POST',
-    preflightContinue: false,
-    optionsSuccessStatus: 204,
-    credentials: true,
-};
+// CORS: allow the configured client origin only.
+app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = req.headers.origin;
+    if (origin === config.CLIENT_ORIGIN) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+        res.sendStatus(204);
+        return;
+    }
+    next();
+});
 
-app.use(cors(corsOptions));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use(cookieParser());
 
 app.use((req, res, next) => {
     Logging.info(`${req.method} ${req.url} — ${req.socket.remoteAddress}`);
@@ -31,25 +32,8 @@ app.use((req, res, next) => {
     next();
 });
 
-app.use('/User', UserRoute);
 app.use('/Chat', ChatRoute);
 
-app.post('/ping', authenticator, (req: Request, res: Response) => {
-    res.send('pong');
+app.listen(config.PORT, () => {
+    Logging.log(`Server is running on port ${config.PORT}`);
 });
-
-const PORT = process.env.PORT ?? 8013;
-
-const startServer = async () => {
-    try {
-        await dbconnect();
-    } catch (error) {
-        Logging.error(error);
-    } finally {
-        app.listen(PORT, () => {
-            Logging.log(`Server is running on port ${PORT}`);
-        });
-    }
-};
-
-startServer();

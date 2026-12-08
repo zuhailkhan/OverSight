@@ -16,7 +16,7 @@ const basicResponse = async (req: Request, res: Response) => {
     const messages = req.body.messages;
     try {
         const response = await getBasicChatResponse(messages);
-        return res.status(200).json(response.data);
+        return res.status(200).json(response);
     } catch (error) {
         console.error(error);
         return res.status(500).json(error);
@@ -100,12 +100,23 @@ const getResponseFromLlamaCpp = async (req: Request, res: Response) => {
     }
 };
 
+// Ollama: GET /Chat/listModels
+const listOllamaModels = async (req: Request, res: Response) => {
+    try {
+        const models = await getChatModelsList();
+        return res.status(200).json(models);
+    } catch (error) {
+        console.error(error);
+        return res.status(500).json(error);
+    }
+};
+
 export default {
     healthCheck,
     basicResponse,
     streamResponse,
     listModels,
-    getChatModelsList,
+    getChatModelsList: listOllamaModels,
     getResponseFromModel,
     getResponseFromLlamaCpp,
 };

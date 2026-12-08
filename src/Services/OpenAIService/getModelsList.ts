@@ -1,10 +1,9 @@
-import { OpenAIApi } from 'openai';
-import { ApiConfig } from './type';
+import { openAiHeaders, openAiModelsUrl } from './type';
 
 async function getOpenAIModelsList() {
-    const openai = new OpenAIApi(ApiConfig);
-    const response = await openai.listModels();
-    return response.data;
+    const response = await fetch(openAiModelsUrl, { headers: openAiHeaders() });
+    if (!response.ok) throw new Error(`OpenAI returned ${response.status}`);
+    return response.json();
 }
 
 export default getOpenAIModelsList;

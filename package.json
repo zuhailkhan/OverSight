@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Streaming-aware AI moderation proxy. Supports OpenAI, Ollama, and llama.cpp.",
   "main": "index.js",
+  "engines": {
+    "node": ">=20.12"
+  },
   "scripts": {
     "dev": "ts-node-dev src/index.ts",
     "build": "tsc",
@@ -11,28 +14,12 @@
   "author": "zuhailkhan",
   "license": "ISC",
   "dependencies": {
-    "axios": "^1.7.2",
-    "bcrypt": "^5.1.0",
-    "chalk": "^4.1.2",
-    "cookie-parser": "^1.4.6",
-    "cors": "^2.8.5",
-    "dotenv": "^16.0.3",
-    "express": "^4.18.2",
-    "jsonwebtoken": "^9.0.0",
-    "launchdarkly-eventsource": "^1.4.4",
-    "mongoose": "^7.0.0",
-    "openai": "^3.2.1",
-    "ts-node": "^10.9.1",
-    "typescript": "^4.9.5"
+    "express": "^4.18.2"
   },
   "devDependencies": {
-    "@types/bcrypt": "^5.0.0",
-    "@types/cookie-parser": "^1.4.3",
-    "@types/cors": "^2.8.13",
     "@types/express": "^4.17.17",
-    "@types/jsonwebtoken": "^9.0.1",
-    "@types/node": "^18.14.4",
+    "@types/node": "^22.0.0",
     "ts-node-dev": "^2.0.0",
-    "@types/mongoose": "^5.11.97"
+    "typescript": "^5.6.0"
   }
 }

@@ -1,24 +1,14 @@
-import { ChatCompletionRequestMessage, OpenAIApi } from "openai";
-import { ApiConfig } from "./type";
+import { ChatMessage, defaultOpenAiModel, openAiHeaders, openAiUrl } from "./type";
 
-async function getBasicChatResponse(
-  messages: ChatCompletionRequestMessage[],
-  model?: string
-) {
-  try {
-    const openai = new OpenAIApi(ApiConfig);
+async function getBasicChatResponse(messages: ChatMessage[], model?: string) {
+  const response = await fetch(openAiUrl, {
+    method: "POST",
+    headers: openAiHeaders(),
+    body: JSON.stringify({ model: model ?? defaultOpenAiModel, messages }),
+  });
 
-    const response = await openai.createChatCompletion({
-      model: model ?? "gpt-3.5-turbo",
-      messages,
-    });
-
-    return response;
-  } catch (error: unknown) {
-    console.error(error);
-    throw error;
-  }
+  if (!response.ok) throw new Error(`OpenAI returned ${response.status}`);
+  return response.json();
 }
-
 
 export default getBasicChatResponse;

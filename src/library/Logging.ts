@@ -1,17 +1,17 @@
-// custom loggin library to log all the api calls and verbose messages
+// Small console logger with coloured level labels, using Node's built-in styleText.
 
-import chalk from 'chalk';
+import { styleText } from 'node:util';
 
+type Colour = Parameters<typeof styleText>[0];
+
+function write(colour: Colour, brightColour: Colour, label: string, args: unknown) {
+    const prefix = styleText(colour, `${new Date().toLocaleString()} [${label}]`);
+    console.log(prefix, typeof args === 'string' ? styleText(brightColour, args) : args);
+}
 
 export default class Logging {
-    public static log = (args: any) => this.info(args)
-    public static info = (args: any) => {
-        return console.log(chalk.blue(`${new Date().toLocaleString()} [INFO]`), typeof args == 'string' ? chalk.blueBright(args) : args)
-    }
-    public static warn = (args: any) => {
-        return console.log(chalk.yellow(`${new Date().toLocaleString()} [WARNING]`), typeof args == 'string' ? chalk.yellowBright(args) : args)
-    }
-    public static error = (args: any) => {
-        return console.log(chalk.red(`${new Date().toLocaleString()} [ERROR]`), typeof args == 'string' ? chalk.redBright(args) : args)
-    }
+    public static log = (args: unknown) => Logging.info(args);
+    public static info = (args: unknown) => write('blue', 'blueBright', 'INFO', args);
+    public static warn = (args: unknown) => write('yellow', 'yellowBright', 'WARNING', args);
+    public static error = (args: unknown) => write('red', 'redBright', 'ERROR', args);
 }

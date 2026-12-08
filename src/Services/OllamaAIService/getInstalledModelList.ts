@@ -1,15 +1,11 @@
-import axios from "axios";
 import { ChatModel, ollamaBaseUrl } from "./type";
 
 async function getChatModelsList(): Promise<ChatModel[]> {
-  try {
-    const result = await axios.get(`${ollamaBaseUrl}api/tags`);
+  const response = await fetch(`${ollamaBaseUrl}api/tags`);
+  if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
 
-    return result.data.models ?? [];
-  } catch (error: unknown) {
-    console.error(error);
-    throw error;
-  }
+  const data = (await response.json()) as { models?: ChatModel[] };
+  return data.models ?? [];
 }
 
 export default getChatModelsList;

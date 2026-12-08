@@ -1,28 +1,16 @@
-import axios from 'axios';
-import { ollamaUrl } from './type';
+import { BasicChatRequestConfig, ollamaUrl } from './type';
 
-export interface BasicChatRequestConfig {
-    model: string;
-    prompt: string;
-}
-
-async function getBasicChatResponseFromCustomModel(
-  config: BasicChatRequestConfig
-) {
+async function getBasicChatResponseFromCustomModel(config: BasicChatRequestConfig) {
   const { model, prompt } = config;
 
-  try {
-    const response = await axios.post(ollamaUrl, {
-      model,
-      prompt,
-      stream: false,
-    });
+  const response = await fetch(ollamaUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, prompt, stream: false }),
+  });
 
-    return response.data;
-  } catch (error: unknown) {
-    console.error(error);
-    throw new Error("Error in request");
-  }
+  if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
+  return response.json();
 }
 
 export default getBasicChatResponseFromCustomModel;
