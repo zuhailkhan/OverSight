@@ -260,22 +260,18 @@ The server starts on `http://localhost:8013`.
 | Feature | Status |
 |---------|--------|
 | OpenAI, Ollama and llama.cpp chat, basic and streaming | Done |
-| Stream buffer (sentence and code-block windows) | Built, with known bugs (see below) |
+| Stream buffer (sentence and code-block windows) | Done and tested |
+| Stream parsers (no text lost when a line is split across network chunks) | Done and tested |
+| Parallel checks, released in order, at most `maxInFlight` at once | Done and tested |
+| A moderator error blocks the window instead of passing it | Done and tested |
 | Wire protocol (`loading`, `content`, `blocked`, `done`) | Built |
 | Checking windows with a guard model | **Not built.** A placeholder lets every window through |
-| Stop on first block, fail closed on errors | Not built |
-| Tests | None yet |
+| Stop on first block; `done` reports how the stream ended | Not built |
 | Demo frontend (blur / skeleton UI) | Not built |
 
-Known bugs in the stream buffer and parsers, to be fixed test-first:
+Tests run with Node's built-in test runner: `npm test`. They check that blocked text never reaches the client, that no text is lost, that the same text gives the same windows however the provider splits it into tokens, and that checks overlap.
 
-- The Ollama and llama.cpp stream parsers drop any line that is cut across two network chunks, so text can go missing.
-- A code fence split across two tokens is not detected.
-- The sentence check can attach the first letter of the next sentence to the previous window.
-- Each window's check blocks reading the stream, so delays add up instead of overlapping.
-- A stream that fails still ends with a normal `done`.
-
-The full list is in [docs/LEGACY.md](docs/LEGACY.md), section 3.
+Still open: a stream that fails part-way still ends with a normal `done` (roadmap step 4).
 
 ---
 
@@ -283,8 +279,8 @@ The full list is in [docs/LEGACY.md](docs/LEGACY.md), section 3.
 
 Version 1 is text hold-and-release, finished and measured:
 
-1. **Tests for the stream buffer.** No text lost, and the same windows however the provider splits the stream.
-2. **Fix the buffer and parsers** until those tests pass. Check windows in parallel without blocking the stream.
+1. ~~**Tests for the stream buffer.** No text lost, and the same windows however the provider splits the stream.~~ Done.
+2. ~~**Fix the buffer and parsers** until those tests pass. Check windows in parallel without blocking the stream.~~ Done.
 3. **One real guard model.** A direct call to Llama Guard with a timeout. Any error or timeout counts as a block.
 4. **Stop on first block,** and report how the stream ended in `done`.
 5. **OpenAI-compatible input and output,** so an existing client only needs its base URL changed.

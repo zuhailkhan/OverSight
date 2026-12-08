@@ -33,39 +33,29 @@ export async function* getIterableStream(
   }
 }
 
-// Parses Ollama NDJSON stream and yields plain text tokens.
-// Each Ollama chunk: {"model":"...","response":"token","done":false}
+// Parses an Ollama NDJSON stream and yields plain text tokens.
+// Each line: {"model":"...","response":"token","done":false}
+// Lines are reassembled across network chunks by readLines, so a line that does
+// not parse is a real error and is thrown, never skipped.
 export async function* parseOllamaNDJSON(
   raw: AsyncIterable<string>
 ): AsyncGenerator<string> {
-  for await (const chunk of raw) {
-    for (const line of chunk.split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const data = JSON.parse(line);
-        if (data.response && !data.done) yield data.response as string;
-      } catch {
-        // partial chunk — skip
-      }
-    }
+  for await (const line of readLines(raw)) {
+    if (!line.trim()) continue;
+    const data = JSON.parse(line);
+    if (typeof data.response === 'string' && data.response.length > 0) yield data.response;
   }
 }
 
-// Parses llama.cpp SSE stream and yields plain text tokens.
-// Each llama.cpp SSE line: data: {"content":"token","stop":false}
+// Parses a llama.cpp SSE stream and yields plain text tokens.
+// Each event line: data: {"content":"token","stop":false}
 export async function* parseLlamaCppSSE(
   raw: AsyncIterable<string>
 ): AsyncGenerator<string> {
-  for await (const chunk of raw) {
-    for (const line of chunk.split('\n')) {
-      if (!line.startsWith('data: ')) continue;
-      try {
-        const data = JSON.parse(line.slice(6));
-        if (data.content && !data.stop) yield data.content as string;
-      } catch {
-        // partial chunk — skip
-      }
-    }
+  for await (const line of readLines(raw)) {
+    if (!line.startsWith('data:')) continue;
+    const data = JSON.parse(line.slice(5).trim());
+    if (typeof data.content === 'string' && data.content.length > 0) yield data.content;
   }
 }
 
