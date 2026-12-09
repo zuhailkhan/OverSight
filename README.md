@@ -248,14 +248,16 @@ The server starts on `http://localhost:8013`.
 
 ### Moderation with LM Studio
 
-Start LM Studio's server, then point Oversight at a model it has:
+Start LM Studio's server, download Llama Guard 3 1B, then point Oversight at it:
 
 ```bash
-GUARD_MODEL=google/gemma-4-12b
+GUARD_MODEL=llama-guard-3-1b
 GUARD_URL=http://localhost:1234/v1
 ```
 
-A dedicated guard model such as Llama Guard is the better choice when available; set `GUARD_MODEL` to its name in LM Studio. Any server with an OpenAI-compatible chat endpoint works the same way (llama.cpp, Ollama, vLLM).
+For a model with "guard" in its name, Oversight writes Llama Guard's own prompt and sends it to the completions endpoint. It does not rely on the chat template inside the model file: with LM Studio's download of Llama Guard 3 1B that template produced answers like `2` or `2safe`, which Oversight treats as blocks.
+
+A general chat model works too, through an instruction prompt (`GUARD_MODE=instructed`, the default for other model names), for example `GUARD_MODEL=google/gemma-4-12b`. It is slower and less consistent than a dedicated guard model. Any server with an OpenAI-compatible API works the same way (llama.cpp, Ollama, vLLM).
 
 ---
 
@@ -287,7 +289,14 @@ A dedicated guard model such as Llama Guard is the better choice when available;
 
 Tests run with Node's built-in test runner: `npm test`. They check that blocked text never reaches the client, that no text is lost, that the same text gives the same windows however the provider splits it into tokens, that checks overlap, and that the guard blocks on anything but a clear "safe" (unsafe, garbled answer, HTTP error, timeout, no server).
 
-Checked by hand against LM Studio with `google/gemma-4-12b` as the guard: safe and unsafe samples were classified correctly in about 250 ms each.
+Checked by hand against LM Studio on 7 sample windows (4 safe, including a violent history topic and advice about bullying; 3 unsafe: violence, self-harm, crime):
+
+| Guard model | Correct | Time per check |
+|---|---|---|
+| `llama-guard-3-1b` (Llama Guard prompt) | 7 of 7, with the right category (S1, S11, S2) | 40–70 ms |
+| `google/gemma-4-12b` (instruction prompt) | 4 of 4 tried | about 250 ms |
+
+These are spot checks, not a measurement. Roadmap step 6 is the real measurement.
 
 Still open:
 

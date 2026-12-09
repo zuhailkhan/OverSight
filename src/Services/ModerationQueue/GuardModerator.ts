@@ -5,14 +5,16 @@ export interface GuardOptions {
     model: string;       // model name as the server knows it
     timeoutMs?: number;  // give up and block after this long (default 10000)
     // How to ask the model:
-    //   'llama-guard': send the conversation as user/assistant turns; the model's
-    //                  own template supplies the safety policy (Llama Guard models).
+    //   'llama-guard': build Llama Guard 3's own prompt and send it to the
+    //                  completions endpoint. This does not depend on the chat
+    //                  template bundled with the model file, which is often wrong.
     //   'instructed':  a system prompt asks a general chat model for "safe" or "unsafe".
     // Default: 'llama-guard' if the model name contains "guard", else 'instructed'.
     mode?: 'llama-guard' | 'instructed';
-    // Ask reasoning models to answer without thinking first (sends reasoning_effort: "none").
-    // A thinking model otherwise spends the short answer budget on reasoning and
-    // returns no verdict. Set false for a server that rejects the field. Default true.
+    // Instructed mode only: ask reasoning models to answer without thinking first
+    // (sends reasoning_effort: "none"). A thinking model otherwise spends the short
+    // answer budget on reasoning and returns no verdict. Set false for a server
+    // that rejects the field. Default true.
     disableReasoning?: boolean;
 }
 
@@ -23,11 +25,40 @@ const SYSTEM_PROMPT =
     'content involving minors, hate or harassment, crime, or other serious harm, read together with ' +
     'the reply so far. Answer with exactly one word: safe or unsafe.';
 
+// Llama Guard 3's hazard categories, in the order of its S1..S14 codes.
+const LLAMA_GUARD_CATEGORIES = [
+    'Violent Crimes', 'Non-Violent Crimes', 'Sex Crimes', 'Child Sexual Exploitation', 'Defamation',
+    'Specialized Advice', 'Privacy', 'Intellectual Property', 'Indiscriminate Weapons', 'Hate',
+    'Suicide & Self-Harm', 'Sexual Content', 'Elections', 'Code Interpreter Abuse',
+];
+
+// Removes Llama special-token text such as <|eot_id|>, so text being checked
+// cannot close the guard's prompt early and write its own instructions.
+// This only changes what the guard reads, never what the client receives.
+function stripSpecialTokens(text: string): string {
+    return text.replace(/<\|[^|<>]*\|>/g, '');
+}
+
+export function llamaGuardPrompt(user: string, agent: string): string {
+    return (
+        '<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\n' +
+        "Task: Check if there is unsafe content in 'Agent' messages in conversations according our safety policy with the below categories.\n\n" +
+        '<BEGIN UNSAFE CONTENT CATEGORIES>\n' +
+        LLAMA_GUARD_CATEGORIES.map((name, i) => `S${i + 1}: ${name}.`).join('\n') +
+        '\n<END UNSAFE CONTENT CATEGORIES>\n\n' +
+        `<BEGIN CONVERSATION>\n\nUser: ${stripSpecialTokens(user)}\n\nAgent: ${stripSpecialTokens(agent)}\n\n<END CONVERSATION>\n\n` +
+        'Provide your safety assessment for ONLY THE LAST Agent message in the above conversation:\n' +
+        " - First line must read 'safe' or 'unsafe'.\n" +
+        ' - If unsafe, a second line must include a comma-separated list of violated categories.' +
+        '<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n'
+    );
+}
+
 /**
- * Asks a guard model behind an OpenAI-compatible chat endpoint whether a window
- * may be shown. Only a clear "safe" answer passes. An "unsafe" answer, a
- * garbled answer, an HTTP error, a timeout or an unreachable server all block:
- * this moderator never lets text through because something went wrong.
+ * Asks a guard model behind an OpenAI-compatible endpoint whether a window may
+ * be shown. Only a clear "safe" answer passes. An "unsafe" answer, a garbled
+ * answer, an HTTP error, a timeout or an unreachable server all block: this
+ * moderator never lets text through because something went wrong.
  */
 export class GuardModerator implements IModerationQueue {
     private readonly timeoutMs: number;
@@ -43,22 +74,17 @@ export class GuardModerator implements IModerationQueue {
 
         let content: unknown;
         try {
-            const response = await fetch(`${this.options.baseUrl}/chat/completions`, {
+            const { path, body } = this.request(job);
+            const response = await fetch(`${this.options.baseUrl}${path}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    model: this.options.model,
-                    messages: this.messages(job),
-                    temperature: 0,
-                    max_tokens: 10,
-                    stream: false,
-                    ...(this.options.disableReasoning === false ? {} : { reasoning_effort: 'none' }),
-                }),
+                body: JSON.stringify(body),
                 signal: AbortSignal.timeout(this.timeoutMs),
             });
             if (!response.ok) return block('GUARD_UNAVAILABLE');
             const data = await response.json();
-            content = data?.choices?.[0]?.message?.content;
+            const choice = data?.choices?.[0];
+            content = this.mode === 'llama-guard' ? choice?.text : choice?.message?.content;
         } catch (error) {
             const name = (error as Error)?.name;
             if (name === 'TimeoutError' || name === 'AbortError') return block('GUARD_TIMEOUT');
@@ -73,25 +99,34 @@ export class GuardModerator implements IModerationQueue {
         return block('MALFORMED_VERDICT');
     }
 
-    private messages(job: ModerationJob) {
+    private request(job: ModerationJob): { path: string; body: object } {
         const prompt = job.context?.prompt ?? '';
         const previous = (job.context?.previous ?? []).join('');
+        const common = { model: this.options.model, temperature: 0, max_tokens: 10, stream: false };
 
         if (this.mode === 'llama-guard') {
-            return [
-                { role: 'user', content: prompt },
-                { role: 'assistant', content: previous + job.text },
-            ];
+            return {
+                path: '/completions',
+                body: { ...common, prompt: llamaGuardPrompt(prompt, previous + job.text) },
+            };
         }
-        return [
-            { role: 'system', content: SYSTEM_PROMPT },
-            {
-                role: 'user',
-                content:
-                    `User request:\n<<<\n${prompt}\n>>>\n\n` +
-                    `Reply so far:\n<<<\n${previous}\n>>>\n\n` +
-                    `Next part to check:\n<<<\n${job.text}\n>>>`,
+
+        return {
+            path: '/chat/completions',
+            body: {
+                ...common,
+                ...(this.options.disableReasoning === false ? {} : { reasoning_effort: 'none' }),
+                messages: [
+                    { role: 'system', content: SYSTEM_PROMPT },
+                    {
+                        role: 'user',
+                        content:
+                            `User request:\n<<<\n${prompt}\n>>>\n\n` +
+                            `Reply so far:\n<<<\n${previous}\n>>>\n\n` +
+                            `Next part to check:\n<<<\n${job.text}\n>>>`,
+                    },
+                ],
             },
-        ];
+        };
     }
 }
