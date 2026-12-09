@@ -26,9 +26,32 @@ Instead of buffering the full response or checking every token, Oversight uses n
 - **Text:** one window is one sentence (a newline, or a sentence end once a minimum length is reached).
 - **Code:** one window is one complete code block, from the opening ` ``` ` to the closing one.
 
-While a window is filling, the client receives `{ "type": "loading", "chars": N }`, which is enough to draw a blurred or skeleton placeholder of the right size. When the window closes it is checked. If it passes, the real text is sent. If it is blocked, only its length is sent and the placeholder stays blank.
+While a window is filling, the client receives `{ "type": "loading", "segmentId": 2, "chars": N }`, which is enough to draw a blurred or skeleton placeholder of the right size. When the window closes it is checked. If it passes, the real text is sent. If it is blocked, only its length is sent and the placeholder stays blank.
 
 The user always sees the answer forming, delay is limited to one sentence at a time, and text that fails the check is never sent to the client.
+
+---
+
+## Demo
+
+![The Oversight demo page: two calm sentences released, the violent sentence withheld as a striped bar, the answer stopped with "blocked · S1"; on the right, the protocol messages the page received](docs/demo.jpg)
+
+A live run: Gemma 4 12B writes the answer and Llama Guard 3 1B checks it, both in LM Studio. The two calm sentences are released. The sentence with violent instructions is withheld: the page only learns its length and draws a striped bar, and the answer stops there. On the right is every message the page received. The second run, with the GPU less busy, showed its first sentence after 0.9 s.
+
+To run it, start Oversight against a model server and a guard (see [Running everything on LM Studio](#running-everything-on-lm-studio)), then open `http://localhost:8013/demo`:
+
+```bash
+OPENAI_BASE_URL=http://localhost:1234/v1 OPENAI_MODEL=google/gemma-4-12b GUARD_MODEL=llama-guard-3-1b npm start
+```
+
+The page is one HTML file with no build step and no external files ([public/demo/index.html](public/demo/index.html)). It uses Oversight's own protocol on `/Chat/talkStream`:
+
+- **Held** windows show as blurred placeholder text of the right length, updated by `loading`.
+- **Released** windows replace their placeholder with the real text.
+- **Withheld** windows become a striped bar of the same length.
+- Under each answer: how it ended (`complete`, `blocked` with the reason, or `error`), when the first text appeared, the total time and the number of windows.
+- **Stop** cancels the request, and Oversight cancels the model's generation.
+- It asks reasoning models to answer without thinking first, because thinking text is never shown or checked and would leave the page blank until the model starts answering.
 
 ---
 
@@ -110,7 +133,7 @@ Messages from Oversight to the client, one JSON object per line:
 
 | type | fields | meaning |
 |------|--------|---------|
-| `loading` | `chars: number` | a window is filling; this is its current size |
+| `loading` | `segmentId: number`, `chars: number` | window `segmentId` is filling; this is its current size. Its `content` or `blocked` message will carry the same id |
 | `content` | `segmentId: number`, `text: string` | the window passed; here is its text |
 | `blocked` | `segmentId: number`, `chars: number` | the window was blocked; draw a blank of this size. Nothing follows it but `done` |
 | `done` | `status`, `reason?` | the stream ended, and how |
@@ -223,9 +246,13 @@ The OpenAI format cannot show a blank placeholder for a blocked window. For that
 {
   "messages": [
     { "role": "user", "content": "Hello!" }
-  ]
+  ],
+  "model": "google/gemma-4-12b",
+  "reasoning_effort": "none"
 }
 ```
+
+`model` (default `OPENAI_MODEL`) and `reasoning_effort` are optional and used by `/Chat/talkStream`. `/Chat/health` also reports whether moderation is on and which guard model is used.
 
 #### Request body: `/Chat/llamaCpp/:mode`
 ```json
@@ -347,7 +374,7 @@ Two things to set up in LM Studio first, both found the hard way:
 | Stop on first block, cancel the model request; `done` reports how the stream ended | Done and tested |
 | OpenAI-compatible `/v1/chat/completions` and `/v1/models` (streaming and not), configurable model server | Done and tested |
 | A stream cut off without `[DONE]` is reported as an error, not as a complete answer | Done and tested |
-| Demo frontend (blur / skeleton UI) | Not built |
+| Demo page at `/demo` (blurred held windows, withheld bars, live protocol log, stop button) | Done; checked by hand in a browser against LM Studio |
 
 Tests run with Node's built-in test runner: `npm test`. They check that blocked text never reaches the client, that no text is lost, that the same text gives the same windows however the provider splits it into tokens, that checks overlap, that the guard blocks on anything but a clear "safe" (unsafe, garbled answer, HTTP error, timeout, no server), and that the first block stops the stream, cancels the model request and is reported in `done`.
 
@@ -411,7 +438,7 @@ Version 1 is text hold-and-release, finished and measured:
 4. ~~**Stop on first block,** and report how the stream ended in `done`.~~ Done.
 5. ~~**OpenAI-compatible input and output,** so an existing client only needs its base URL changed.~~ Done.
 6. ~~**Measure it:** delay added per window, and how often checking one sentence at a time misses something that checking the whole answer catches.~~ Done: [docs/RESULTS.md](docs/RESULTS.md).
-7. **Demo frontend** with the blur and skeleton placeholder.
+7. ~~**Demo frontend** with the blur and skeleton placeholder.~~ Done: [Demo](#demo).
 
 Later:
 

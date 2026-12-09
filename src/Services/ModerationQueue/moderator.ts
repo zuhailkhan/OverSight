@@ -37,3 +37,8 @@ function createModerator(): IModerationQueue {
 }
 
 export const moderator: IModerationQueue = createModerator();
+
+// What /Chat/health reports, so a client can show whether answers are being checked.
+export const moderationInfo: { enabled: boolean; model?: string } = process.env.GUARD_MODEL
+    ? { enabled: true, model: process.env.GUARD_MODEL }
+    : { enabled: false };

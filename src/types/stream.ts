@@ -2,6 +2,7 @@ export type StreamMessageType = 'loading' | 'content' | 'blocked' | 'done';
 
 export interface LoadingMessage {
     type: 'loading';
+    segmentId: number;  // the window being filled; its content or blocked message will carry the same id
     chars: number;
 }
 

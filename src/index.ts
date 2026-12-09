@@ -1,5 +1,6 @@
 import { config } from './config/config';  // must be first: loads .env
 import express, { Application, NextFunction, Request, Response } from 'express';
+import path from 'node:path';
 import Logging from './library/Logging';
 import ChatRoute from './routes/ChatRoute';
 import { createOpenAIRouter } from './routes/OpenAIRoute';
@@ -36,6 +37,9 @@ app.use((req, res, next) => {
 });
 
 app.use('/Chat', ChatRoute);
+
+// Demo page: http://localhost:<PORT>/demo
+app.use('/demo', express.static(path.resolve(__dirname, '../public/demo')));
 
 // OpenAI-compatible endpoints: point an OpenAI client's base URL at http://localhost:<PORT>/v1.
 app.use('/v1', createOpenAIRouter({

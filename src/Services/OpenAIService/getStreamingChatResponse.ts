@@ -7,7 +7,7 @@ import { moderator } from "../ModerationQueue/moderator";
 
 async function getStreamingChatResponse(
   res: Response,
-  { messages, model }: { messages?: ChatMessage[]; model?: string }
+  { messages, model, reasoningEffort }: { messages?: ChatMessage[]; model?: string; reasoningEffort?: string }
 ): Promise<void> {
   const controller = requestController(res);
 
@@ -18,6 +18,9 @@ async function getStreamingChatResponse(
       messages,
       model: model ?? defaultOpenAiModel,
       stream: true,
+      // Reasoning text is dropped (it is never checked), so a model that thinks
+      // first shows nothing until it starts answering. Callers can ask it not to.
+      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     }),
     signal: controller.signal,
   });

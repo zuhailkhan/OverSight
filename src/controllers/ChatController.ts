@@ -7,9 +7,10 @@ import getStreamingChatResponseFromOllama from '../Services/OllamaAIService/getS
 import getBasicChatResponseFromLlamaCpp from '../Services/LlamaCppService/getBasicChatResponse';
 import getStreamingChatResponseFromLlamaCpp from '../Services/LlamaCppService/getStreamingChatResponse';
 import getChatModelsList from '../Services/OllamaAIService/getInstalledModelList';
+import { moderationInfo } from '../Services/ModerationQueue/moderator';
 
 const healthCheck = async (req: Request, res: Response) => {
-    res.status(200).json({ status: true, message: 'Health Check Successful' });
+    res.status(200).json({ status: true, message: 'Health Check Successful', moderation: moderationInfo });
 };
 
 const basicResponse = async (req: Request, res: Response) => {
@@ -24,12 +25,14 @@ const basicResponse = async (req: Request, res: Response) => {
 };
 
 const streamResponse = async (req: Request, res: Response) => {
-    const messages = req.body.messages;
+    const { messages, model, reasoning_effort } = req.body;
     try {
-        await getStreamingChatResponse(res, { messages });
+        await getStreamingChatResponse(res, { messages, model, reasoningEffort: reasoning_effort });
     } catch (error: unknown) {
+        // Only reached before streaming starts: StreamBuffer handles failures after that.
         console.error(error);
-        return res.status(500).json(error);
+        const message = error instanceof Error ? error.message : 'The model server could not be reached.';
+        return res.status(502).json({ error: { message } });
     }
 };
 

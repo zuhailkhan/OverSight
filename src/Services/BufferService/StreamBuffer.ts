@@ -92,7 +92,7 @@ export class StreamBuffer {
                 }
                 // Stop reading the model once a window has been blocked.
                 if (this.stopped) break;
-                if (this.chars > 0) this.send({ type: 'loading', chars: this.chars });
+                if (this.chars > 0) this.send({ type: 'loading', segmentId: this.segmentId, chars: this.chars });
             }
 
             if (!this.stopped && this.buffer.length > 0) {

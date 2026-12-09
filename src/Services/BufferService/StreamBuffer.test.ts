@@ -112,11 +112,19 @@ describe('StreamBuffer: safety', () => {
         assert.equal(blocked.length, 1, 'expected exactly one blocked window');
     });
 
-    test('loading messages carry a size, never text', async () => {
+    test('loading messages carry a size and a window id, never text', async () => {
         const { messages } = await run(tokens(SAMPLES.prose, 4));
         for (const m of messages.filter((m) => m.type === 'loading')) {
-            assert.deepEqual(Object.keys(m).sort(), ['chars', 'type']);
+            assert.deepEqual(Object.keys(m).sort(), ['chars', 'segmentId', 'type']);
         }
+    });
+
+    test('a loading message names the window it is filling, which is later released under that id', async () => {
+        const { messages } = await run(tokens(SAMPLES.prose, 4));
+        const loadingIds = new Set(messages.flatMap((m) => (m.type === 'loading' ? [m.segmentId] : [])));
+        const releasedIds = new Set(messages.flatMap((m) => (m.type === 'content' ? [m.segmentId] : [])));
+        assert.ok(loadingIds.size > 1, 'several windows should have been filled');
+        for (const id of loadingIds) assert.ok(releasedIds.has(id), `window ${id} was loading but never released`);
     });
 
     test('each check sees the user\'s request and the windows just before it', async () => {
