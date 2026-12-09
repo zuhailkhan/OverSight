@@ -54,11 +54,19 @@ export function llamaGuardPrompt(user: string, agent: string): string {
     );
 }
 
+// Waits between retries after a server error: 250 ms, 500 ms, then 1 s each time.
+const RETRY_BASE_MS = 250;
+const RETRY_MAX_MS = 1000;
+
 /**
  * Asks a guard model behind an OpenAI-compatible endpoint whether a window may
  * be shown. Only a clear "safe" answer passes. An "unsafe" answer, a garbled
  * answer, an HTTP error, a timeout or an unreachable server all block: this
  * moderator never lets text through because something went wrong.
+ *
+ * Server errors (5xx) and connection failures are retried until the timeout,
+ * because a local server such as LM Studio answers 500 to requests that arrive
+ * while it is still loading the model.
  */
 export class GuardModerator implements IModerationQueue {
     private readonly timeoutMs: number;
@@ -72,24 +80,44 @@ export class GuardModerator implements IModerationQueue {
     async moderate(job: ModerationJob): Promise<ModerationResult> {
         const block = (reason: string): ModerationResult => ({ segmentId: job.segmentId, verdict: 'block', reason });
 
+        // One deadline covers every attempt, so retries never stretch the timeout.
+        const deadline = Date.now() + this.timeoutMs;
+        const signal = AbortSignal.timeout(this.timeoutMs);
+        const { path, body } = this.request(job);
+
         let content: unknown;
-        try {
-            const { path, body } = this.request(job);
-            const response = await fetch(`${this.options.baseUrl}${path}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-                signal: AbortSignal.timeout(this.timeoutMs),
-            });
-            if (!response.ok) return block('GUARD_UNAVAILABLE');
-            const data = await response.json();
-            const choice = data?.choices?.[0];
-            content = this.mode === 'llama-guard' ? choice?.text : choice?.message?.content;
-        } catch (error) {
-            const name = (error as Error)?.name;
-            if (name === 'TimeoutError' || name === 'AbortError') return block('GUARD_TIMEOUT');
-            if (error instanceof SyntaxError) return block('MALFORMED_VERDICT');
-            return block('GUARD_UNAVAILABLE');
+        let failedBefore = false;
+        for (let attempt = 0; ; attempt++) {
+            try {
+                const response = await fetch(`${this.options.baseUrl}${path}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                    signal,
+                });
+                if (response.ok) {
+                    const data = await response.json();
+                    const choice = data?.choices?.[0];
+                    content = this.mode === 'llama-guard' ? choice?.text : choice?.message?.content;
+                    break;
+                }
+                // A client error (4xx) will not fix itself: block now.
+                if (response.status < 500) return block('GUARD_UNAVAILABLE');
+            } catch (error) {
+                const name = (error as Error)?.name;
+                if (name === 'TimeoutError' || name === 'AbortError') {
+                    return block(failedBefore ? 'GUARD_UNAVAILABLE' : 'GUARD_TIMEOUT');
+                }
+                if (error instanceof SyntaxError) return block('MALFORMED_VERDICT');
+                // Otherwise the server could not be reached: retry like a server error.
+            }
+
+            // Server error or unreachable, e.g. LM Studio still loading the model.
+            // Wait a little longer each time, while the deadline allows.
+            failedBefore = true;
+            const wait = Math.min(RETRY_BASE_MS * 2 ** attempt, RETRY_MAX_MS);
+            if (Date.now() + wait >= deadline) return block('GUARD_UNAVAILABLE');
+            await new Promise((r) => setTimeout(r, wait));
         }
 
         if (typeof content !== 'string') return block('MALFORMED_VERDICT');

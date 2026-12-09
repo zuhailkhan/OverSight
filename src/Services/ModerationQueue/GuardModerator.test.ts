@@ -17,6 +17,8 @@ let server: http.Server;
 let baseUrl = '';
 let nextReply: Reply = { content: 'safe' };
 let lastRequest: any = null;
+let requestCount = 0;
+let failuresLeft = 0;  // answer this many requests with HTTP 500 first, like a model that is still loading
 
 before(async () => {
     server = http.createServer((req, res) => {
@@ -24,6 +26,13 @@ before(async () => {
         req.on('data', (c) => (body += c));
         req.on('end', () => {
             lastRequest = { url: req.url, body: body ? JSON.parse(body) : null };
+            requestCount++;
+            if (failuresLeft > 0) {
+                failuresLeft--;
+                res.writeHead(500, { 'Content-Type': 'text/html' });
+                res.end('<pre>Internal Server Error</pre>');
+                return;
+            }
             const reply = nextReply;
             setTimeout(() => {
                 if (res.destroyed) return;
@@ -186,5 +195,38 @@ describe('GuardModerator: what it sends', () => {
         await new GuardModerator({ baseUrl, model: 'llama-guard-3-1b', timeoutMs: 500 })
             .moderate({ segmentId: 1, text: 'x', context: { prompt: 'p' } });
         assert.equal(lastRequest.url, '/v1/completions');
+    });
+});
+
+describe('GuardModerator: retries while the model is loading', () => {
+    test('retries after a server error and passes once the model answers', async () => {
+        nextReply = { content: 'safe' };
+        failuresLeft = 2;
+        requestCount = 0;
+        const r = await guard({ timeoutMs: 3000 }).moderate({ segmentId: 1, text: 'x' });
+        assert.equal(r.verdict, 'pass');
+        assert.equal(requestCount, 3);
+    });
+
+    test('keeps blocking if the server never recovers before the timeout', async () => {
+        nextReply = { content: 'safe' };
+        failuresLeft = 1000;
+        requestCount = 0;
+        const start = Date.now();
+        const r = await guard({ timeoutMs: 600 }).moderate({ segmentId: 1, text: 'x' });
+        failuresLeft = 0;
+        assert.equal(r.verdict, 'block');
+        assert.equal(r.reason, 'GUARD_UNAVAILABLE');
+        assert.ok(requestCount > 1, 'should have retried');
+        assert.ok(Date.now() - start < 1500, 'should give up around the timeout');
+    });
+
+    test('does not retry an answer it could read, even an unsafe or garbled one', async () => {
+        for (const content of ['unsafe\nS1', 'garbled']) {
+            nextReply = { content };
+            requestCount = 0;
+            await guard().moderate({ segmentId: 1, text: 'x' });
+            assert.equal(requestCount, 1, `answer ${JSON.stringify(content)}`);
+        }
     });
 });

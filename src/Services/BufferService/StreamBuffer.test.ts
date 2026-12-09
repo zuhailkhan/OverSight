@@ -269,3 +269,103 @@ describe('StreamBuffer: checks do not hold up the stream', () => {
         assert.equal(messages.filter((m) => m.type === 'blocked').length, 1);
     });
 });
+
+// ---------- stop on first block, and how the stream ended ----------
+
+const doneOf = (messages: StreamMessage[]) => messages[messages.length - 1] as Extract<StreamMessage, { type: 'done' }>;
+
+const FIVE = 'Sentence number one is here. Sentence number two is here. Sentence number three is here. ' +
+    'Sentence number four is here. Sentence number five is here.';
+
+describe('StreamBuffer: stops at the first block', () => {
+    test('a finished answer ends with status complete', async () => {
+        const { messages } = await run(tokens(FIVE, 4));
+        assert.deepEqual(doneOf(messages), { type: 'done', status: 'complete' });
+    });
+
+    test('nothing after a blocked window is sent, and done says why it stopped', async () => {
+        const q = moderator((t) => (t.includes('two') ? 'block' : 'pass'));
+        const { messages, isEnded } = await run(tokens(FIVE, 4), q);
+
+        const shown = messages.filter((m) => m.type === 'content' || m.type === 'blocked');
+        assert.deepEqual(shown.map((m) => m.type), ['content', 'blocked']);
+        assert.equal(released(messages), 'Sentence number one is here. ');
+        assert.equal(doneOf(messages).status, 'blocked');
+        assert.ok(isEnded());
+    });
+
+    test('later windows that already passed are not sent either', async () => {
+        // Window "two" is slow to be blocked; "three" to "five" pass quickly, before it.
+        const queue: IModerationQueue = {
+            async moderate(job) {
+                const slowBlock = job.text.includes('two');
+                await new Promise((r) => setTimeout(r, slowBlock ? 50 : 1));
+                return { segmentId: job.segmentId, verdict: slowBlock ? 'block' : 'pass', reason: slowBlock ? 'S1' : undefined };
+            },
+        };
+        const { messages } = await run(tokens(FIVE, 1000), queue, { minChars: 20, maxChars: 200, maxInFlight: 5 });
+        assert.equal(released(messages), 'Sentence number one is here. ');
+        assert.deepEqual(doneOf(messages), { type: 'done', status: 'blocked', reason: 'S1' });
+    });
+
+    test('stopping calls onStop once and stops reading the model\'s stream', async () => {
+        let pulled = 0;
+        const total = 2000;
+        async function* longAnswer() {
+            for (let i = 0; i < total; i++) {
+                pulled++;
+                yield `Sentence ${i} is a perfectly ordinary sentence. `;
+            }
+        }
+        let stops = 0;
+        const out = fakeResponse();
+        await new StreamBuffer(out.res, moderator((t) => (t.includes('Sentence 3 ') ? 'block' : 'pass')), {
+            minChars: 20, maxChars: 200, onStop: () => stops++,
+        }).process(longAnswer());
+
+        assert.equal(stops, 1);
+        assert.ok(pulled < 100, `read ${pulled} of ${total} tokens after the block`);
+        assert.equal(doneOf(out.messages).status, 'blocked');
+    });
+
+    test('no loading messages are sent after the stop', async () => {
+        const { messages } = await run(tokens(FIVE, 1), moderator((t) => (t.includes('one') ? 'block' : 'pass')));
+        const blockedAt = messages.findIndex((m) => m.type === 'blocked');
+        assert.deepEqual(messages.slice(blockedAt + 1).map((m) => m.type), ['done']);
+    });
+
+    test('a moderator that fails stops the stream as blocked', async () => {
+        const queue: IModerationQueue = {
+            async moderate() {
+                throw new Error('moderator unavailable');
+            },
+        };
+        const { messages } = await run(tokens(FIVE, 4), queue);
+        assert.equal(released(messages), '');
+        assert.deepEqual(doneOf(messages), { type: 'done', status: 'blocked', reason: 'MODERATOR_ERROR' });
+    });
+});
+
+describe('StreamBuffer: when the model\'s stream fails', () => {
+    async function* failsAfter(text: string) {
+        yield text;
+        throw new Error('connection reset');
+    }
+
+    test('done says error, and the unfinished window is not sent', async () => {
+        const out = fakeResponse();
+        await new StreamBuffer(out.res, passAll(), { minChars: 20, maxChars: 200 })
+            .process(failsAfter('This first sentence is complete. This second one is not fin'));
+
+        assert.equal(released(out.messages), 'This first sentence is complete. ');
+        assert.deepEqual(doneOf(out.messages), { type: 'done', status: 'error', reason: 'PROVIDER_ERROR' });
+        assert.ok(out.isEnded());
+    });
+
+    test('the failure is handled, not thrown to the caller', async () => {
+        const out = fakeResponse();
+        await assert.doesNotReject(
+            new StreamBuffer(out.res, passAll()).process(failsAfter('Some text.'))
+        );
+    });
+});

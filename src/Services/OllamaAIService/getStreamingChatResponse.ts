@@ -1,6 +1,6 @@
 import { Response } from "express";
 import { BasicChatRequestConfig, ollamaUrl } from "./type";
-import { getIterableStream, parseOllamaNDJSON } from "../StreamingService/generateStream";
+import { getIterableStream, parseOllamaNDJSON, requestController } from "../StreamingService/generateStream";
 import { StreamBuffer } from "../BufferService/StreamBuffer";
 import { moderator } from "../ModerationQueue/moderator";
 
@@ -9,11 +9,13 @@ async function getStreamingChatResponseFromOllama(
   res: Response
 ): Promise<void> {
   const { prompt, model } = config;
+  const controller = requestController(res);
 
   const response = await fetch(ollamaUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model, prompt, stream: true }),
+    signal: controller.signal,
   });
 
   if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
@@ -21,7 +23,7 @@ async function getStreamingChatResponseFromOllama(
 
   const rawStream = getIterableStream(response.body);
   const tokenStream = parseOllamaNDJSON(rawStream);
-  const buffer = new StreamBuffer(res, moderator, { prompt });
+  const buffer = new StreamBuffer(res, moderator, { prompt, onStop: () => controller.abort() });
   await buffer.process(tokenStream);
 }
 

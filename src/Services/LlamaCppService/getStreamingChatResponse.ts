@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import { llamaCppCompletionUrl, LlamaCppRequestConfig } from './type';
-import { getIterableStream, parseLlamaCppSSE } from '../StreamingService/generateStream';
+import { getIterableStream, parseLlamaCppSSE, requestController } from '../StreamingService/generateStream';
 import { StreamBuffer } from '../BufferService/StreamBuffer';
 import { moderator } from '../ModerationQueue/moderator';
 
@@ -8,6 +8,8 @@ async function getStreamingChatResponseFromLlamaCpp(
     config: LlamaCppRequestConfig,
     res: Response
 ): Promise<void> {
+    const controller = requestController(res);
+
     const response = await fetch(llamaCppCompletionUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -17,6 +19,7 @@ async function getStreamingChatResponseFromLlamaCpp(
             n_predict: config.nPredict ?? 512,
             temperature: config.temperature ?? 0.7,
         }),
+        signal: controller.signal,
     });
 
     if (!response.ok) throw new Error(`llama.cpp returned ${response.status}`);
@@ -24,7 +27,7 @@ async function getStreamingChatResponseFromLlamaCpp(
 
     const rawStream = getIterableStream(response.body);
     const tokenStream = parseLlamaCppSSE(rawStream);
-    const buffer = new StreamBuffer(res, moderator, { prompt: config.prompt });
+    const buffer = new StreamBuffer(res, moderator, { prompt: config.prompt, onStop: () => controller.abort() });
     await buffer.process(tokenStream);
 }
 

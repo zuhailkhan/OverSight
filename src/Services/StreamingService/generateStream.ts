@@ -90,4 +90,13 @@ export async function* parseOpenAISSE(
   }
 }
 
+// An AbortController for a model request that is cancelled when the client
+// disconnects. Pass its signal to fetch, and its abort to StreamBuffer's onStop
+// so a blocked answer also stops the model.
+export function requestController(res: { on(event: "close", listener: () => void): unknown }): AbortController {
+  const controller = new AbortController();
+  res.on("close", () => controller.abort());
+  return controller;
+}
+
 export default generateStream;

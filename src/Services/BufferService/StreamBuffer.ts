@@ -9,6 +9,7 @@ interface BufferOptions {
     maxInFlight?: number;   // most windows being checked at the same time (default 4)
     prompt?: string;        // the user's request, passed to the moderator as context
     contextWindows?: number; // how many earlier windows the moderator also sees (default 2)
+    onStop?: () => void;    // called once when a block stops the stream, e.g. to cancel the model request
 }
 
 // Words ending in "." that do not end a sentence.
@@ -40,6 +41,11 @@ const CLOSERS = /["')\]}’”]+$/;
  *
  * Each check also gets context: the user's request and the last
  * `contextWindows` windows, so the moderator does not judge a sentence alone.
+ *
+ * The first blocked window stops the stream: it is sent as `blocked`, nothing
+ * after it is sent (not even windows that already passed), reading from the
+ * model stops, and `onStop` is called so the caller can cancel the request.
+ * The final `done` message says how the stream ended: complete, blocked or error.
  */
 export class StreamBuffer {
     private readonly written: string[] = [];  // the last few windows, for context
@@ -58,6 +64,10 @@ export class StreamBuffer {
     private readonly maxInFlight: number;
     private readonly prompt?: string;
     private readonly contextWindows: number;
+    private readonly onStop?: () => void;
+
+    // Set by the first block; once set, nothing more is sent but `done`.
+    private stopped: { reason: string } | null = null;
 
     constructor(
         private readonly res: Response,
@@ -70,26 +80,40 @@ export class StreamBuffer {
         this.maxInFlight = Math.max(1, options.maxInFlight ?? 4);
         this.prompt = options.prompt;
         this.contextWindows = Math.max(0, options.contextWindows ?? 2);
+        this.onStop = options.onStop;
     }
 
     async process(tokenStream: AsyncIterable<string>): Promise<void> {
+        let failed = false;
         try {
             for await (const token of tokenStream) {
                 for (const char of token) {
                     await this.addChar(char);
                 }
+                // Stop reading the model once a window has been blocked.
+                if (this.stopped) break;
                 if (this.chars > 0) this.send({ type: 'loading', chars: this.chars });
             }
 
-            if (this.buffer.length > 0) {
+            if (!this.stopped && this.buffer.length > 0) {
                 await this.closeWindow(this.takeBuffer());
             }
-        } finally {
-            // Release every window already being checked, then finish.
-            await this.releaseChain;
-            this.send({ type: 'done' });
-            this.res.end();
+        } catch {
+            // The model's stream failed (or was cancelled by our own stop).
+            // The unfinished window is dropped: it was never checked.
+            failed = true;
         }
+
+        // Release every window already being checked, then finish.
+        await this.releaseChain;
+        if (this.stopped) {
+            this.send({ type: 'done', status: 'blocked', reason: this.stopped.reason });
+        } else if (failed) {
+            this.send({ type: 'done', status: 'error', reason: 'PROVIDER_ERROR' });
+        } else {
+            this.send({ type: 'done', status: 'complete' });
+        }
+        this.res.end();
     }
 
     private async addChar(char: string): Promise<void> {
@@ -169,16 +193,21 @@ export class StreamBuffer {
         this.written.push(text);
         if (this.written.length > this.contextWindows) this.written.shift();
 
+        if (this.stopped) return;
+
         const verdict: Promise<ModerationResult> = this.queue
             .moderate({ segmentId: id, text, context: { prompt: this.prompt, previous } })
-            .catch(() => ({ segmentId: id, verdict: 'block' as const }));
+            .catch(() => ({ segmentId: id, verdict: 'block' as const, reason: 'MODERATOR_ERROR' }));
 
         const released = this.releaseChain.then(async () => {
             const result = await verdict;
+            if (this.stopped) return;
             if (result.verdict === 'pass') {
                 this.send({ type: 'content', segmentId: id, text });
             } else {
                 this.send({ type: 'blocked', segmentId: id, chars: Array.from(text).length });
+                this.stopped = { reason: result.reason ?? 'BLOCKED' };
+                this.onStop?.();
             }
         });
         this.releaseChain = released;

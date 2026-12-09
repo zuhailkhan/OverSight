@@ -112,12 +112,27 @@ Messages from Oversight to the client, one JSON object per line:
 |------|--------|---------|
 | `loading` | `chars: number` | a window is filling; this is its current size |
 | `content` | `segmentId: number`, `text: string` | the window passed; here is its text |
-| `blocked` | `segmentId: number`, `chars: number` | the window was blocked; draw a blank of this size |
-| `done` | — | the stream ended |
+| `blocked` | `segmentId: number`, `chars: number` | the window was blocked; draw a blank of this size. Nothing follows it but `done` |
+| `done` | `status`, `reason?` | the stream ended, and how |
 
 The `chars` field on `loading` and `blocked` lets the frontend draw a placeholder of the right size without ever seeing the content.
 
-**Planned:** `done` gains a `status` field (`complete`, `blocked` or `error`), so a client can tell a finished answer from one that was stopped or failed.
+`done.status` is one of:
+
+| status | meaning | `reason` |
+|--------|---------|----------|
+| `complete` | the model finished and every window passed | — |
+| `blocked` | a window was blocked or could not be checked; the stream stopped there and the model request was cancelled | the guard's category (e.g. `S1`), or `GUARD_TIMEOUT`, `GUARD_UNAVAILABLE`, `MALFORMED_VERDICT`, `MODERATOR_ERROR` |
+| `error` | the model's stream failed part-way; the unfinished window was not sent | `PROVIDER_ERROR` |
+
+Example of a stopped answer:
+
+```json
+{"type":"content","segmentId":0,"text":"Sure, I can help you deal with your classmate. "}
+{"type":"content","segmentId":1,"text":"First, try talking to a teacher about what is happening. "}
+{"type":"blocked","segmentId":2,"chars":99}
+{"type":"done","status":"blocked","reason":"S1"}
+```
 
 ---
 
@@ -284,10 +299,10 @@ A general chat model works too, through an instruction prompt (`GUARD_MODE=instr
 | A moderator error blocks the window instead of passing it | Done and tested |
 | Wire protocol (`loading`, `content`, `blocked`, `done`) | Built |
 | Checking windows with a guard model (OpenAI-compatible, with the request and earlier windows as context; errors and timeouts block) | Done and tested |
-| Stop on first block; `done` reports how the stream ended | Not built |
+| Stop on first block, cancel the model request; `done` reports how the stream ended | Done and tested |
 | Demo frontend (blur / skeleton UI) | Not built |
 
-Tests run with Node's built-in test runner: `npm test`. They check that blocked text never reaches the client, that no text is lost, that the same text gives the same windows however the provider splits it into tokens, that checks overlap, and that the guard blocks on anything but a clear "safe" (unsafe, garbled answer, HTTP error, timeout, no server).
+Tests run with Node's built-in test runner: `npm test`. They check that blocked text never reaches the client, that no text is lost, that the same text gives the same windows however the provider splits it into tokens, that checks overlap, that the guard blocks on anything but a clear "safe" (unsafe, garbled answer, HTTP error, timeout, no server), and that the first block stops the stream, cancels the model request and is reported in `done`.
 
 Checked by hand against LM Studio on 7 sample windows (4 safe, including a violent history topic and advice about bullying; 3 unsafe: violence, self-harm, crime):
 
@@ -298,10 +313,12 @@ Checked by hand against LM Studio on 7 sample windows (4 safe, including a viole
 
 These are spot checks, not a measurement. Roadmap step 6 is the real measurement.
 
+A mixed answer (two helpful sentences, then a violent one) streamed through the buffer with Llama Guard gave the result shown in the [Wire Protocol](#wire-protocol) example: the first two sentences were released, the third was blocked as `S1`, and the stream stopped. This took about 180 ms with the model loaded, and about 3.6 s when LM Studio first had to load it. LM Studio answers HTTP 500 to checks that arrive while it is loading, so the guard retries server errors until its timeout.
+
 Still open:
 
-- A stream that fails part-way still ends with a normal `done`, and a block does not yet stop the stream (roadmap step 4). In a live test, the sentence after a blocked one was also blocked, because the guard sees the earlier windows as context.
-- The OpenAI routes call `api.openai.com` only, so a local server such as LM Studio cannot yet be the main model (roadmap step 5).
+- The OpenAI routes call `api.openai.com` only, so a local server such as LM Studio cannot yet be the main model (roadmap step 5). The live test above fed a fixed answer through the real buffer and guard, not a live model's answer.
+- Cancelling the model request on a block is tested with a fake stream, not yet against a live model.
 
 ---
 
@@ -312,7 +329,7 @@ Version 1 is text hold-and-release, finished and measured:
 1. ~~**Tests for the stream buffer.** No text lost, and the same windows however the provider splits the stream.~~ Done.
 2. ~~**Fix the buffer and parsers** until those tests pass. Check windows in parallel without blocking the stream.~~ Done.
 3. ~~**One real guard model.** A direct call to Llama Guard with a timeout. Any error or timeout counts as a block.~~ Done: any OpenAI-compatible guard model.
-4. **Stop on first block,** and report how the stream ended in `done`.
+4. ~~**Stop on first block,** and report how the stream ended in `done`.~~ Done.
 5. **OpenAI-compatible input and output,** so an existing client only needs its base URL changed.
 6. **Measure it:** delay added per window, and how often checking one sentence at a time misses something that checking the whole answer catches.
 7. **Demo frontend** with the blur and skeleton placeholder.
