@@ -10,7 +10,8 @@
     "dev": "ts-node-dev src/index.ts",
     "build": "tsc",
     "start": "npm run build && node --inspect dist",
-    "test": "tsc && node --test \"dist/**/*.test.js\""
+    "test": "tsc && node --test \"dist/**/*.test.js\"",
+    "bench": "tsc && node dist/bench/evaluate.js"
   },
   "author": "zuhailkhan",
   "license": "ISC",
