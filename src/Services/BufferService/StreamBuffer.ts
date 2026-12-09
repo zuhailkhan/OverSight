@@ -1,6 +1,6 @@
-import { Response } from 'express';
 import { IModerationQueue, ModerationResult } from '../ModerationQueue/IQueue';
 import { StreamMessage } from '../../types/stream';
+import { StreamSink } from './sinks';
 
 interface BufferOptions {
     minChars?: number;      // minimum chars before a sentence end or newline closes a window (default 80)
@@ -70,7 +70,7 @@ export class StreamBuffer {
     private stopped: { reason: string } | null = null;
 
     constructor(
-        private readonly res: Response,
+        private readonly sink: StreamSink,
         private readonly queue: IModerationQueue,
         options: BufferOptions = {}
     ) {
@@ -113,7 +113,7 @@ export class StreamBuffer {
         } else {
             this.send({ type: 'done', status: 'complete' });
         }
-        this.res.end();
+        this.sink.end();
     }
 
     private async addChar(char: string): Promise<void> {
@@ -215,6 +215,6 @@ export class StreamBuffer {
     }
 
     private send(message: StreamMessage): void {
-        this.res.write(JSON.stringify(message) + '\n');
+        this.sink.send(message);
     }
 }

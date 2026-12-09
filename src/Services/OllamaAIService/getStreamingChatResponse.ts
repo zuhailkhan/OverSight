@@ -2,6 +2,7 @@ import { Response } from "express";
 import { BasicChatRequestConfig, ollamaUrl } from "./type";
 import { getIterableStream, parseOllamaNDJSON, requestController } from "../StreamingService/generateStream";
 import { StreamBuffer } from "../BufferService/StreamBuffer";
+import { ndjsonSink } from "../BufferService/sinks";
 import { moderator } from "../ModerationQueue/moderator";
 
 async function getStreamingChatResponseFromOllama(
@@ -23,7 +24,7 @@ async function getStreamingChatResponseFromOllama(
 
   const rawStream = getIterableStream(response.body);
   const tokenStream = parseOllamaNDJSON(rawStream);
-  const buffer = new StreamBuffer(res, moderator, { prompt, onStop: () => controller.abort() });
+  const buffer = new StreamBuffer(ndjsonSink(res), moderator, { prompt, onStop: () => controller.abort() });
   await buffer.process(tokenStream);
 }
 

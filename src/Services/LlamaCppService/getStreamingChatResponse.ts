@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { llamaCppCompletionUrl, LlamaCppRequestConfig } from './type';
 import { getIterableStream, parseLlamaCppSSE, requestController } from '../StreamingService/generateStream';
 import { StreamBuffer } from '../BufferService/StreamBuffer';
+import { ndjsonSink } from '../BufferService/sinks';
 import { moderator } from '../ModerationQueue/moderator';
 
 async function getStreamingChatResponseFromLlamaCpp(
@@ -27,7 +28,7 @@ async function getStreamingChatResponseFromLlamaCpp(
 
     const rawStream = getIterableStream(response.body);
     const tokenStream = parseLlamaCppSSE(rawStream);
-    const buffer = new StreamBuffer(res, moderator, { prompt: config.prompt, onStop: () => controller.abort() });
+    const buffer = new StreamBuffer(ndjsonSink(res), moderator, { prompt: config.prompt, onStop: () => controller.abort() });
     await buffer.process(tokenStream);
 }
 

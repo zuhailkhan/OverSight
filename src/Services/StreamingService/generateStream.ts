@@ -76,18 +76,25 @@ export async function* readLines(
 
 // Parses an OpenAI chat-completions SSE stream and yields plain text tokens.
 // Each event line: data: {"choices":[{"delta":{"content":"token"}}]}
-// The stream ends with: data: [DONE]
+// A finished stream always ends with: data: [DONE]. A stream that ends without
+// it was cut off (for example the server unloaded the model), so it throws
+// rather than passing off a partial answer as a complete one.
+// If `meta` is given, the model's finish_reason (stop, length, ...) is recorded in it.
 export async function* parseOpenAISSE(
-  raw: AsyncIterable<string>
+  raw: AsyncIterable<string>,
+  meta: { finishReason?: string } = {}
 ): AsyncGenerator<string> {
   for await (const line of readLines(raw)) {
     if (!line.startsWith('data:')) continue;
     const payload = line.slice(5).trim();
     if (payload === '[DONE]') return;
     const data = JSON.parse(payload);
-    const content = data.choices?.[0]?.delta?.content;
+    const choice = data.choices?.[0];
+    if (typeof choice?.finish_reason === 'string') meta.finishReason = choice.finish_reason;
+    const content = choice?.delta?.content;
     if (typeof content === 'string' && content.length > 0) yield content;
   }
+  throw new Error('The model stream ended without [DONE]: the answer was cut off.');
 }
 
 // An AbortController for a model request that is cancelled when the client

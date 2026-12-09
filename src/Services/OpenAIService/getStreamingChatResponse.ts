@@ -2,6 +2,7 @@ import { Response } from "express";
 import { ChatMessage, defaultOpenAiModel, openAiHeaders, openAiUrl } from "./type";
 import { getIterableStream, parseOpenAISSE, requestController } from "../StreamingService/generateStream";
 import { StreamBuffer } from "../BufferService/StreamBuffer";
+import { ndjsonSink } from "../BufferService/sinks";
 import { moderator } from "../ModerationQueue/moderator";
 
 async function getStreamingChatResponse(
@@ -27,7 +28,7 @@ async function getStreamingChatResponse(
   const rawStream = getIterableStream(response.body);
   const tokenStream = parseOpenAISSE(rawStream);
   const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === "user");
-  const buffer = new StreamBuffer(res, moderator, { prompt: lastUser?.content, onStop: () => controller.abort() });
+  const buffer = new StreamBuffer(ndjsonSink(res), moderator, { prompt: lastUser?.content, onStop: () => controller.abort() });
   await buffer.process(tokenStream);
 }
 

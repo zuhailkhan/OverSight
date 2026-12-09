@@ -10,29 +10,26 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Response } from 'express';
 import { StreamBuffer } from './StreamBuffer';
+import { StreamSink } from './sinks';
 import { IModerationQueue, ModerationJob, ModerationResult } from '../ModerationQueue/IQueue';
 import { StreamMessage } from '../../types/stream';
 
 // ---------- helpers ----------
 
-// A stand-in for Express's Response that records what the buffer writes.
+// A sink that records every message the buffer sends.
 function fakeResponse() {
     const messages: StreamMessage[] = [];
     let ended = false;
-    const res = {
-        write(chunk: string) {
-            for (const line of chunk.split('\n')) {
-                if (line.trim()) messages.push(JSON.parse(line));
-            }
-            return true;
+    const res: StreamSink = {
+        send(message) {
+            messages.push(message);
         },
         end() {
             ended = true;
         },
     };
-    return { res: res as unknown as Response, messages, isEnded: () => ended };
+    return { res, messages, isEnded: () => ended };
 }
 
 // A moderator built from a function, optionally slow.

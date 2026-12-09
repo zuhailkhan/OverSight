@@ -52,3 +52,20 @@ describe('stream parsers: no text lost when lines are split across chunks', () =
         assert.equal(await collect(parseLlamaCppSSE(split(llamaCppRaw.replace(/\n/g, '\r\n'), 3))), EXPECTED);
     });
 });
+
+describe('OpenAI parser: how the stream ended', () => {
+    test('a stream that ends without [DONE] was cut off, and is an error', async () => {
+        const cut = openAiRaw.replace('data: [DONE]\n\n', '');
+        await assert.rejects(collect(parseOpenAISSE(split(cut, 7))), /\[DONE\]/);
+    });
+
+    test('records the model\'s finish_reason', async () => {
+        const raw =
+            'data: ' + JSON.stringify({ choices: [{ delta: { content: 'Hi' }, finish_reason: null }] }) + '\n\n' +
+            'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] }) + '\n\n' +
+            'data: [DONE]\n\n';
+        const meta: { finishReason?: string } = {};
+        assert.equal(await collect(parseOpenAISSE(split(raw, 5), meta)), 'Hi');
+        assert.equal(meta.finishReason, 'length');
+    });
+});

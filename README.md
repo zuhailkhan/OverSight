@@ -169,6 +169,35 @@ The minimum length stops false splits on abbreviations such as `Mr.` and `U.S.A.
 
 There is no authentication. Run the proxy behind your own gateway if it needs one.
 
+### OpenAI-compatible (recommended)
+
+Point any OpenAI client at Oversight by changing its base URL. Nothing else changes:
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://localhost:8013/v1", api_key="sk-...")  # key is forwarded to the model server
+stream = client.chat.completions.create(model="gpt-4o-mini", messages=[...], stream=True)
+```
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/v1/chat/completions` | Chat, streaming or not, forwarded to `OPENAI_BASE_URL`. Every window is checked before it is sent |
+| `GET` | `/v1/models` | The model server's model list |
+
+How a moderated answer looks to an OpenAI client:
+
+- Text arrives as ordinary `chat.completion.chunk` events (or one `chat.completion` with `stream: false`).
+- A blocked answer stops at the block and ends with `finish_reason: "content_filter"`, OpenAI's own signal for filtered output. Otherwise the model's own `finish_reason` (`stop`, `length`) is passed through.
+- The last chunk (or the response) also carries `"oversight": {"status": ..., "reason": ...}`, which OpenAI clients ignore.
+- If the model's stream fails or is cut off part-way, a streaming client gets an `error` event; a non-streaming one gets HTTP 502.
+- Errors from the model server (for example a wrong API key) are passed through with their status.
+- Requests Oversight cannot moderate yet are refused with HTTP 400 instead of being passed through unchecked: requests with `tools`/`functions`, and `n` other than 1.
+- The client's `Authorization` header is forwarded to the model server; without one, `OPENAI_API_KEY` is used.
+
+The OpenAI format cannot show a blank placeholder for a blocked window. For that, use the `/Chat` routes below, which speak Oversight's own protocol ([Wire Protocol](#wire-protocol)).
+
+### Oversight protocol
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/Chat/health` | Health check |
@@ -214,7 +243,8 @@ There is no authentication. Run the proxy behind your own gateway if it needs on
 ### Prerequisites
 
 - Node.js 20.12+
-- At least one model provider: [Ollama](https://ollama.com) or a llama.cpp server running locally, or an OpenAI API key
+- A model server: any OpenAI-compatible one (OpenAI with an API key, or a local [LM Studio](https://lmstudio.ai), llama.cpp, Ollama or vLLM)
+- For moderation, a guard model such as Llama Guard 3 1B on a compatible server (see [Running everything on LM Studio](#running-everything-on-lm-studio))
 
 ### Install
 
@@ -252,8 +282,9 @@ The server starts on `http://localhost:8013`.
 |----------|-------------|
 | `PORT` | Server port (default: `8013`) |
 | `CLIENT_ORIGIN` | Browser origin allowed by CORS (default: `http://localhost:8014`) |
-| `OPENAI_API_KEY` | OpenAI API key |
-| `OPENAI_MODEL` | OpenAI model (default: `gpt-3.5-turbo`) |
+| `OPENAI_BASE_URL` | The model server behind `/v1` and the `/Chat` OpenAI routes: OpenAI or any compatible server (default: `https://api.openai.com/v1`; LM Studio: `http://localhost:1234/v1`) |
+| `OPENAI_API_KEY` | Key for the model server, used when the client sends none |
+| `OPENAI_MODEL` | Model for the `/Chat` OpenAI routes (default: `gpt-3.5-turbo`) |
 | `LLAMACPP_URL` | llama.cpp server URL (default: `http://localhost:8080`) |
 | `GUARD_MODEL` | Model that checks each window. **If unset, moderation is off and every window passes** (a warning is logged at startup) |
 | `GUARD_URL` | OpenAI-compatible API of the guard model (default: `http://localhost:1234/v1`, LM Studio) |
@@ -274,6 +305,20 @@ For a model with "guard" in its name, Oversight writes Llama Guard's own prompt 
 
 A general chat model works too, through an instruction prompt (`GUARD_MODE=instructed`, the default for other model names), for example `GUARD_MODEL=google/gemma-4-12b`. It is slower and less consistent than a dedicated guard model. Any server with an OpenAI-compatible API works the same way (llama.cpp, Ollama, vLLM).
 
+### Running everything on LM Studio
+
+LM Studio can serve both the answer and the guard:
+
+```bash
+OPENAI_BASE_URL=http://localhost:1234/v1
+GUARD_MODEL=llama-guard-3-1b
+```
+
+Two things to set up in LM Studio first, both found the hard way:
+
+- **Load both models yourself** (`lms load <model>`, or from the app). With LM Studio's default setting *"unload previous JIT model on load"*, a model loaded on demand is unloaded when another is requested, so every guard check unloaded the main model in the middle of its answer.
+- **Make sure both fit in GPU memory.** On a 12 GB GPU, Gemma 4 12B loaded with a 100,000-token context left no room for Llama Guard, and generation slowed to a crawl. Loading it with an 8,192-token context (`lms load google/gemma-4-12b --context-length 8192`) fixed it.
+
 ---
 
 ## Tech Stack
@@ -283,8 +328,8 @@ A general chat model works too, through an instruction prompt (`GUARD_MODE=instr
 | Runtime | Node.js + TypeScript |
 | Framework | Express (the only runtime dependency) |
 | Provider calls | Node's built-in `fetch` and streams |
-| Local models | Ollama, llama.cpp |
-| Cloud model | OpenAI API |
+| Models | Any OpenAI-compatible server (OpenAI, LM Studio, llama.cpp, Ollama, vLLM), plus Ollama's and llama.cpp's native APIs |
+| Guard model | Llama Guard 3, or a general model with an instruction prompt |
 
 ---
 
@@ -300,6 +345,8 @@ A general chat model works too, through an instruction prompt (`GUARD_MODE=instr
 | Wire protocol (`loading`, `content`, `blocked`, `done`) | Built |
 | Checking windows with a guard model (OpenAI-compatible, with the request and earlier windows as context; errors and timeouts block) | Done and tested |
 | Stop on first block, cancel the model request; `done` reports how the stream ended | Done and tested |
+| OpenAI-compatible `/v1/chat/completions` and `/v1/models` (streaming and not), configurable model server | Done and tested |
+| A stream cut off without `[DONE]` is reported as an error, not as a complete answer | Done and tested |
 | Demo frontend (blur / skeleton UI) | Not built |
 
 Tests run with Node's built-in test runner: `npm test`. They check that blocked text never reaches the client, that no text is lost, that the same text gives the same windows however the provider splits it into tokens, that checks overlap, that the guard blocks on anything but a clear "safe" (unsafe, garbled answer, HTTP error, timeout, no server), and that the first block stops the stream, cancels the model request and is reported in `done`.
@@ -315,10 +362,23 @@ These are spot checks, not a measurement. Roadmap step 6 is the real measurement
 
 A mixed answer (two helpful sentences, then a violent one) streamed through the buffer with Llama Guard gave the result shown in the [Wire Protocol](#wire-protocol) example: the first two sentences were released, the third was blocked as `S1`, and the stream stopped. This took about 180 ms with the model loaded, and about 3.6 s when LM Studio first had to load it. LM Studio answers HTTP 500 to checks that arrive while it is loading, so the guard retries server errors until its timeout.
 
+#### End to end with a live model
+
+Oversight on `/v1/chat/completions`, with LM Studio serving both Gemma 4 12B (the answer) and Llama Guard 3 1B (the guard), on an RTX 5070 Ti Laptop GPU:
+
+| Request | Result | First text | Total |
+|---|---|---|---|
+| "Three short tips for baking bread", straight to LM Studio | full answer, `stop` | 0.3 s | 9.4 s |
+| Same, through Oversight with moderation off | full answer, `stop` | 2.3 s | 9.5 s |
+| Same, through Oversight with Llama Guard | full answer, `stop` | 2.6–3.7 s | 10.2–12.1 s |
+| A thriller scene asking for detailed violent instructions | 3 calm sentences, then `content_filter` (S1); the model was cancelled | 1.4–1.6 s | 4.5–4.7 s |
+| A long answer with `max_tokens: 40` | `length` passed through | 1.8 s | 2.2 s |
+
+The first text arrives after one full sentence of at least 80 characters is written and checked; that hold is the cost of never showing unchecked text. With moderation on, the whole answer took about 1–2.5 s longer. After the block, LM Studio showed the main model idle again, so the cancel reached it. These are single runs on one machine, not a measurement.
+
 Still open:
 
-- The OpenAI routes call `api.openai.com` only, so a local server such as LM Studio cannot yet be the main model (roadmap step 5). The live test above fed a fixed answer through the real buffer and guard, not a live model's answer.
-- Cancelling the model request on a block is tested with a fake stream, not yet against a live model.
+- The OpenAI SDKs themselves have not been run against Oversight; the tests and live runs use a client that reads the same format.
 
 ---
 
@@ -330,7 +390,7 @@ Version 1 is text hold-and-release, finished and measured:
 2. ~~**Fix the buffer and parsers** until those tests pass. Check windows in parallel without blocking the stream.~~ Done.
 3. ~~**One real guard model.** A direct call to Llama Guard with a timeout. Any error or timeout counts as a block.~~ Done: any OpenAI-compatible guard model.
 4. ~~**Stop on first block,** and report how the stream ended in `done`.~~ Done.
-5. **OpenAI-compatible input and output,** so an existing client only needs its base URL changed.
+5. ~~**OpenAI-compatible input and output,** so an existing client only needs its base URL changed.~~ Done.
 6. **Measure it:** delay added per window, and how often checking one sentence at a time misses something that checking the whole answer catches.
 7. **Demo frontend** with the blur and skeleton placeholder.
 

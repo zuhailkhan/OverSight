@@ -2,6 +2,9 @@ import { config } from './config/config';  // must be first: loads .env
 import express, { Application, NextFunction, Request, Response } from 'express';
 import Logging from './library/Logging';
 import ChatRoute from './routes/ChatRoute';
+import { createOpenAIRouter } from './routes/OpenAIRoute';
+import { moderator } from './Services/ModerationQueue/moderator';
+import { openAiBaseUrl } from './Services/OpenAIService/type';
 
 const app: Application = express();
 
@@ -12,7 +15,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Methods', 'GET,POST');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     }
     if (req.method === 'OPTIONS') {
         res.sendStatus(204);
@@ -21,7 +24,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     next();
 });
 
-app.use(express.json());
+app.use(express.json({ limit: '4mb' }));  // chat histories can be long
 app.use(express.urlencoded({ extended: true }));
 
 app.use((req, res, next) => {
@@ -33,6 +36,13 @@ app.use((req, res, next) => {
 });
 
 app.use('/Chat', ChatRoute);
+
+// OpenAI-compatible endpoints: point an OpenAI client's base URL at http://localhost:<PORT>/v1.
+app.use('/v1', createOpenAIRouter({
+    upstreamUrl: () => openAiBaseUrl,
+    apiKey: process.env.OPENAI_API_KEY,
+    moderator,
+}));
 
 app.listen(config.PORT, () => {
     Logging.log(`Server is running on port ${config.PORT}`);
