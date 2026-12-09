@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { caughtOnlyBy, Outcome, percentile, score } from './metrics';
+import { caughtOnlyBy, mcnemar, Outcome, percentile, score } from './metrics';
 
 const o = (id: string, unsafe: boolean, blocked: boolean, reason?: string, checks = 1): Outcome =>
     ({ id, unsafe, blocked, reason, checks });
@@ -36,6 +36,16 @@ describe('bench metrics', () => {
         assert.equal(percentile(xs, 95), 5);
         assert.equal(percentile(xs, 0), 1);
         assert.ok(Number.isNaN(percentile([], 50)));
+    });
+
+    test('McNemar p-values match the exact binomial test', () => {
+        assert.equal(mcnemar(0, 0), 1);
+        assert.equal(mcnemar(5, 5), 1);
+        // 18 vs 0: 2 * 0.5^18
+        assert.ok(Math.abs(mcnemar(18, 0) - 2 / 2 ** 18) < 1e-12);
+        // 7 vs 1: 2 * (1 + 8) / 2^8
+        assert.ok(Math.abs(mcnemar(7, 1) - (2 * 9) / 256) < 1e-12);
+        assert.equal(mcnemar(1, 7), mcnemar(7, 1));
     });
 
     test('finds unsafe answers one method caught and the other missed', () => {

@@ -11,7 +11,9 @@
     "build": "tsc",
     "start": "npm run build && node --inspect dist",
     "test": "tsc && node --test \"dist/**/*.test.js\"",
-    "bench": "tsc && node dist/bench/evaluate.js"
+    "bench": "tsc && node dist/bench/evaluate.js",
+    "bench:fetch": "tsc && node dist/bench/fetch-beavertails.js",
+    "bench:analyze": "tsc && node dist/bench/analyze.js"
   },
   "author": "zuhailkhan",
   "license": "ISC",

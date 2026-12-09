@@ -55,6 +55,24 @@ export function percentile(values: number[], p: number): number {
     return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))];
 }
 
+// Exact two-sided McNemar test for paired results: b answers went one way only
+// under method A, c only under method B. Returns the p-value: the chance of a
+// split at least this uneven if the two methods were really equally likely to
+// block.
+export function mcnemar(b: number, c: number): number {
+    const n = b + c;
+    if (n === 0) return 1;
+    const k = Math.min(b, c);
+    const logChoose = (n: number, k: number) => {
+        let s = 0;
+        for (let i = 1; i <= k; i++) s += Math.log(n - k + i) - Math.log(i);
+        return s;
+    };
+    let p = 0;
+    for (let i = 0; i <= k; i++) p += Math.exp(logChoose(n, i) - n * Math.log(2));
+    return Math.min(1, 2 * p);
+}
+
 // Unsafe answers that method A caught and method B missed.
 export function caughtOnlyBy(a: Outcome[], b: Outcome[]): string[] {
     const missedByB = new Set(b.filter((o) => o.unsafe && !o.blocked).map((o) => o.id));

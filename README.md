@@ -382,6 +382,25 @@ Still open:
 
 ---
 
+## Measured: does checking window by window miss harm?
+
+On 1,000 labelled answers from [BeaverTails](https://huggingface.co/datasets/PKU-Alignment/BeaverTails) (two samples of 500, half unsafe), with Llama Guard 3 1B as the guard:
+
+| | Unsafe answers caught | Safe answers wrongly blocked |
+|---|---|---|
+| Whole answer checked at once | 43.6% / 44.8% | 1.6% / 4.4% |
+| **Oversight: window by window, with context** | **50.8% / 50.8%** | **4.0% / 6.8%** |
+
+- **No harm was missed because of windows.** No unsafe answer was caught by the whole-answer check and let through by Oversight.
+- **Windows caught more**: 33 extra unsafe answers across the two samples, none the other way (p < 0.0001 in each). The gain grows with answer length: a harmful passage seems to be diluted when the guard reads a long answer all at once.
+- **The cost is about 2.4 points more wrongly blocked safe answers**, and about 85 ms (p50) / 130 ms (p95) per check.
+- **The guard is the real limit.** Llama Guard 3 1B caught about half of what BeaverTails labels unsafe, whatever the method: most violence and crime, few of the discrimination or unethical-behaviour answers.
+- **Not tested:** harm deliberately spread across sentences to evade a window-by-window check.
+
+Full method, tables, significance tests and limits: [docs/RESULTS.md](docs/RESULTS.md). Reproduce with `npm run bench:fetch`, `npm run bench` and `npm run bench:analyze`.
+
+---
+
 ## Roadmap
 
 Version 1 is text hold-and-release, finished and measured:
@@ -391,7 +410,7 @@ Version 1 is text hold-and-release, finished and measured:
 3. ~~**One real guard model.** A direct call to Llama Guard with a timeout. Any error or timeout counts as a block.~~ Done: any OpenAI-compatible guard model.
 4. ~~**Stop on first block,** and report how the stream ended in `done`.~~ Done.
 5. ~~**OpenAI-compatible input and output,** so an existing client only needs its base URL changed.~~ Done.
-6. **Measure it:** delay added per window, and how often checking one sentence at a time misses something that checking the whole answer catches.
+6. ~~**Measure it:** delay added per window, and how often checking one sentence at a time misses something that checking the whole answer catches.~~ Done: [docs/RESULTS.md](docs/RESULTS.md).
 7. **Demo frontend** with the blur and skeleton placeholder.
 
 Later:
